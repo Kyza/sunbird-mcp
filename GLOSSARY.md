@@ -21,7 +21,7 @@ One execution primitive the Plugin implements — an HTTP call as the user, a re
 _Avoid_: action, command, verb
 
 **Tool**:
-One MCP tool, as the model sees it. Each Tool maps to exactly one Tool switch and one Op.
+One MCP tool, as the model sees it. Each Tool belongs to exactly one Switch and maps to one Op.
 _Avoid_: endpoint, function, capability
 
 **Row**:
@@ -40,12 +40,12 @@ _Avoid_: info, profile, lookup
 The exact set of fields a Tool may emit, held in the bridge. Anything outside it never reaches the model.
 _Avoid_: filter, projection, mask
 
-**Tool switch**:
-A per-Tool on/off setting in the Plugin's own settings, off by default. The Plugin refuses an Op whose Tool switch is off, whoever asked.
-_Avoid_: permission, flag, scope
+**Switch**:
+One on/off setting in the Plugin's own settings, off by default, covering every Tool of one data type or one kind of change (see the map in `PROTOCOL.md`). The Plugin refuses an Op whose switch is off, whoever asked.
+_Avoid_: permission, flag, scope, tool switch
 
 **Eval**:
-The Op that runs arbitrary JavaScript inside the Plugin, with full `phoenix` access and the user's session. While its switch is on it bypasses every other Tool switch.
+The Op that runs arbitrary JavaScript inside the Plugin, with full `phoenix` access and the user's session. While its switch is on it bypasses every other Switch.
 _Avoid_: shell, console, exec
 
 **Session call**:

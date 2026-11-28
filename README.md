@@ -12,7 +12,7 @@ Why the split, and why the plugin cannot be the MCP server itself: [docs/adr/000
 
 ## Read first
 
-- `GLOSSARY.md` — Plugin, Bridge, Chain, Op, Tool, Tool switch.
+- `GLOSSARY.md` — Plugin, Bridge, Chain, Op, Tool, Row, Switch.
 - `PROTOCOL.md` — the wire contract between the two halves.
 
 ## Build and run
@@ -48,24 +48,30 @@ Start a new session (or `/reload-mcp`) after flipping a switch, so the tool list
 
 ## Tools
 
-| Tool | What it does |
-|---|---|
-| `discord_list_conversations` | DMs and group DMs |
-| `discord_list_guilds` | Your servers |
-| `discord_list_channels` | A server's channels |
-| `discord_list_members` | A server's members |
-| `discord_read_messages` | Read a channel's messages |
-| `discord_send_message` | Send a message |
-| `discord_reply` | Reply to a message |
-| `discord_edit_message` | Edit your message |
-| `discord_delete_message` | Delete a message (destructive) |
-| `discord_react` | React with an emoji |
-| `discord_search_messages` | Search a server |
-| `discord_mark_read` | Ack up to a message |
-| `discord_set_presence` | Status — via the client UI, needs a `ui.json` entry |
-| `discord_set_activity` | Custom activity — same |
-| `discord_voice_state` | Join/leave/mute — same |
-| `discord_eval` | **Runs arbitrary JS as you and bypasses every other switch** |
+| Tool | Switch | What it does |
+|---|---|---|
+| `discord_get_conversations` | `read_channels` | DMs and group DMs |
+| `discord_get_channels` | `read_channels` | A server's channels |
+| `discord_get_channel` | `read_channels` | One channel's topic, slowmode, parent |
+| `discord_get_guilds` | `read_guilds` | Your servers |
+| `discord_get_guild` | `read_guilds` | One server's counts and description |
+| `discord_get_user` | `read_users` | One user, plus their membership when a guild is given |
+| `discord_search_members` | `read_users` | Members by name (unverified for user sessions) |
+| `discord_get_messages` | `read_messages` | A channel's messages |
+| `discord_search_messages` | `read_messages` | Search a server |
+| `discord_send_message` | `send` | Send a message |
+| `discord_reply` | `send` | Reply to a message |
+| `discord_edit_message` | `edit` | Edit a message |
+| `discord_delete_message` | `delete` | Delete a message |
+| `discord_react` | `react` | React with an emoji |
+| `discord_mark_read` | `react` | Ack up to a message |
+| `discord_set_presence` | `presence` | Status, via the client UI |
+| `discord_set_activity` | `presence` | Custom activity, via the client UI |
+| `discord_voice_state` | `presence` | Join/leave/mute, via the client UI |
+| `discord_eval` | `eval` | **Runs arbitrary JS as you and bypasses every other switch** |
+
+Every switch is off until you turn it on. Answers are compact JSON with a per-tool field whitelist —
+see `PROTOCOL.md`.
 
 No file uploads: the plugin's request body is JSON or text only
 ([docs/adr/0004](docs/adr/0004-no-file-uploads.md)).
