@@ -54,7 +54,7 @@ Tool it covers.
 | `read_messages` | `discord_get_messages`, `discord_search_messages` |
 | `read_channels` | `discord_get_conversations`, `discord_get_channels`, `discord_get_channel` |
 | `read_guilds` | `discord_get_guilds`, `discord_get_guild` |
-| `read_users` | `discord_get_user`, `discord_search_members` |
+| `read_users` | `discord_get_user` |
 | `send` | `discord_send_message`, `discord_reply` |
 | `edit` | `discord_edit_message` |
 | `delete` | `discord_delete_message` |
@@ -85,7 +85,6 @@ the bridge fetches once and slices from `after`, so the whole list is one API ca
 | `discord_get_channels` (guild_id) | `{id, name, type, parent}` — `type` is `text`, `voice`, `announcement`, `stage`, `forum` or `media`; categories omitted |
 | `discord_get_messages` (channel_id, limit, before) | `{id, author, content, timestamp, edited_timestamp, reply_to, attachments, reactions}` |
 | `discord_search_messages` (guild_id, content, limit) | the same object plus `channel_id` |
-| `discord_search_members` (guild_id, query, limit) | `{id, username, global_name, nick}` — unverified for user sessions, see ADR 0006 |
 | `discord_get_user` (user_id, [guild_id]) | the user object whole; see below |
 | `discord_get_guild` (guild_id) | the guild object whole, `?with_counts=true` |
 | `discord_get_channel` (channel_id) | the channel object whole |

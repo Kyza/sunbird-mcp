@@ -6,13 +6,12 @@ use serde_json::{json, Map, Value};
 /// PROTOCOL: at most 100 Rows per answer.
 pub const PAGE: usize = 100;
 
-const PLURAL: [&str; 6] = [
+const PLURAL: [&str; 5] = [
     "discord_get_conversations",
     "discord_get_guilds",
     "discord_get_channels",
     "discord_get_messages",
     "discord_search_messages",
-    "discord_search_members",
 ];
 
 fn is_plural(tool: &str) -> bool {
@@ -96,12 +95,8 @@ fn rows(tool: &str, all: &[&Value], after: Option<&str>, limit: usize) -> Value 
     json!({"rows": page, "more": more})
 }
 
-fn entity_id<'a>(tool: &str, entity: &'a Value) -> Option<&'a str> {
-    if tool == "discord_search_members" {
-        entity.get("user").unwrap_or(entity)["id"].as_str()
-    } else {
-        entity["id"].as_str()
-    }
+fn entity_id<'a>(_tool: &str, entity: &'a Value) -> Option<&'a str> {
+    entity["id"].as_str()
 }
 
 fn row(tool: &str, entity: &Value) -> Option<Value> {
@@ -150,15 +145,6 @@ fn row(tool: &str, entity: &Value) -> Option<Value> {
                 row["channel_id"] = entity["channel_id"].clone();
             }
             Some(row)
-        }
-        "discord_search_members" => {
-            let user = entity.get("user").unwrap_or(entity);
-            Some(json!({
-                "id": user["id"],
-                "username": user["username"],
-                "global_name": user["global_name"],
-                "nick": entity["nick"],
-            }))
         }
         _ => None,
     }
@@ -482,26 +468,6 @@ mod tests {
         );
         assert_eq!(answer["rows"].as_array().unwrap().len(), 1);
         assert_eq!(answer["rows"][0]["channel_id"], "c1");
-    }
-
-    #[test]
-    fn members_project_the_user_and_nick() {
-        let member = json!({
-            "user": realistic_user(), "nick": "k", "roles": ["1"], "joined_at": "2020-01-01",
-            "premium_since": null, "deaf": false, "mute": false, "pending": false,
-            "permissions": "8", "collectibles": {"nameplate": {"sku_id": "1"}},
-            "avatar_decoration_data": null, "banner": null,
-        });
-        let answer = answer(
-            "discord_search_members",
-            &args(json!({"guild_id": "g1", "query": "k"})),
-            &json!([member]),
-        );
-        assert_eq!(
-            answer["rows"][0],
-            json!({"id": "7", "username": "tester", "global_name": "Sunbird MCP", "nick": "k"})
-        );
-        assert!(leaked(&answer).is_empty());
     }
 
     #[test]

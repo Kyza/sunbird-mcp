@@ -4,8 +4,7 @@
 
 Switches started as one per Tool (19 of them), which is a settings page nobody reads. They are now
 capability-level: four reads cut by the data they expose (`read_messages`, `read_channels`,
-`read_guilds`, `read_users`), then `send`, `edit`, `delete`, `react`, `presence`, `eval`. Ten switches
-for nineteen Tools.
+`read_guilds`, `read_users`), then `send`, `edit`, `delete`, `react`, `presence`, `eval`. Ten switches for nineteen Tools — eighteen once ADR 0006's dead `search_members` went.
 
 **Considered options:** one blanket `read` (rejected — it cannot let the messages through while holding
 member data back, which is the point of a switch); one per Tool (rejected as above); a coarse

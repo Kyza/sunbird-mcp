@@ -4,13 +4,12 @@ use rmcp::model::{JsonObject, Tool, ToolAnnotations};
 use serde_json::{json, Value};
 
 /// The Tool→switch map (ADR 0007). One entry per Tool; the plugin gates on the name it receives.
-pub const MAP: [(&str, &str); 19] = [
+pub const MAP: [(&str, &str); 18] = [
     ("discord_get_conversations", "read_channels"),
     ("discord_get_guilds", "read_guilds"),
     ("discord_get_channels", "read_channels"),
     ("discord_get_messages", "read_messages"),
     ("discord_search_messages", "read_messages"),
-    ("discord_search_members", "read_users"),
     ("discord_get_user", "read_users"),
     ("discord_get_guild", "read_guilds"),
     ("discord_get_channel", "read_channels"),
@@ -116,19 +115,9 @@ pub fn all() -> Vec<Tool> {
                 &["guild_id", "content"],
             ),
         ),
-        Tool::new(
-            "discord_search_members",
-            "Search a guild's members by name. Unverified for user sessions: it may answer Missing Access.",
-            schema(
-                json!({
-                    "guild_id": snowflake(),
-                    "query": {"type": "string"},
-                    "limit": limit(),
-                    "after": snowflake(),
-                }),
-                &["guild_id", "query"],
-            ),
-        ),
+        // discord_search_members was deleted, not fixed: GET /guilds/{id}/members/search answers 50001
+        // Missing Access for a user session (verified live on 000000000000000000), exactly like
+        // /guilds/{id}/members. Member data is only reachable through get_user and message authors.
         Tool::new(
             "discord_get_user",
             "Get one user whole. Pass guild_id to include their member object there, if the session may read it.",
@@ -261,16 +250,6 @@ pub fn build_op(tool: &str, args: &serde_json::Map<String, Value>) -> Result<OpS
                 &format!("/guilds/{}/messages/search", req(args, "guild_id")?),
                 &[
                     ("content", Some(req(args, "content")?)),
-                    ("limit", opt(args, "limit")),
-                ],
-            );
-            Ok(http("GET", path, None))
-        }
-        "discord_search_members" => {
-            let path = query(
-                &format!("/guilds/{}/members/search", req(args, "guild_id")?),
-                &[
-                    ("query", Some(req(args, "query")?)),
                     ("limit", opt(args, "limit")),
                 ],
             );
@@ -511,15 +490,6 @@ mod tests {
         assert_eq!(
             args,
             json!({"method": "GET", "path": "/guilds/g1/messages/search?content=hello%20world&limit=5"})
-        );
-
-        let (_, args) = chain(
-            "discord_search_members",
-            json!({"guild_id": "g1", "query": "tester", "limit": 10}),
-        );
-        assert_eq!(
-            args,
-            json!({"method": "GET", "path": "/guilds/g1/members/search?query=tester&limit=10"})
         );
 
         let (_, args) = chain("discord_get_user", json!({"user_id": "u1"}));

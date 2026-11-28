@@ -159,7 +159,7 @@ const row0 = conversations.json?.rows?.[0] ?? {};
 const msg0 = messages.json?.rows?.[0] ?? {};
 const keys = (value) => JSON.stringify(Object.keys(value ?? {}).sort());
 const checks = {
-  eighteenTools: names.length === 18,
+  seventeenTools: names.length === 17,
   deleteHidden: !names.includes("discord_delete_message"),
   getMessagesNamed: names.includes("discord_get_messages"),
   convEnvelope: Array.isArray(conversations.json?.rows) && conversations.json.more === null,

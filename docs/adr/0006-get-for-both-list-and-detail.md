@@ -10,8 +10,9 @@ the id a plural answer just gave.
 
 **Consequences:** `list_members` is gone. `GET /guilds/{id}/members` answers `50001 Missing Access` for
 a user session — verified on a 90k-member server and on one he owns — so `search_members` hits
-`/guilds/{id}/members/search` instead, which is *unverified* for user sessions: if it also answers
-50001 the Tool is deleted with a comment, not shipped broken. `get_user`'s member lookup has the same
+`/guilds/{id}/members/search` instead — and that endpoint answers 50001 too (verified live on
+000000000000000000, 2026-11-28), so the Tool is deleted rather than shipped broken, with the finding in a
+comment where it used to live. `get_user`'s member lookup has the same
 risk and degrades to the public profile instead of failing. Plural Tools stop at 100 entries and offer
 `after=<last id>`; Discord has no cursor for `/users/@me/guilds` or `/users/@me/channels`, so the bridge
 fetches once and slices. Every rename changes the plugin's switch keys, so the file has to be re-loaded

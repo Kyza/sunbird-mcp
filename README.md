@@ -57,7 +57,6 @@ Start a new session (or `/reload-mcp`) after flipping a switch, so the tool list
 | `discord_get_guilds` | `read_guilds` | Your servers |
 | `discord_get_guild` | `read_guilds` | One server whole, with member counts |
 | `discord_get_user` | `read_users` | One user whole, plus membership when a guild is given |
-| `discord_search_members` | `read_users` | Members by name (unverified for user sessions) |
 | `discord_get_messages` | `read_messages` | A channel's messages |
 | `discord_search_messages` | `read_messages` | Search a server |
 | `discord_send_message` | `send` | Send a message |
