@@ -27,7 +27,8 @@ each session — it is not a service.
 
 ## Install the plugin
 
-1. Discord → User Settings → **Sunbird** → custom plugins → *Choose .js files* → `plugin/sunbird-mcp.js`.
+1. Discord → User Settings → **Sunbird** → custom plugins → *Choose .js files* → `plugin/sunbird-mcp.js`
+   (the built bundle — run `cd plugin && npm run build` first if it is stale).
 2. Paste the printed secret into **Bridge secret**.
 3. Turn on the tools you want. **Every tool is off by default.** The plugin's settings page is the
    authority: the bridge cannot use a tool whose switch is off, and hides it from `tools/list`.
@@ -124,12 +125,18 @@ Tools whose switches are on.
 ## Development
 
 ```bash
+# bridge
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
-node --check plugin/sunbird-mcp.js && node plugin/test.js
 ./scripts/smoke.sh                                   # bridge alone, curl
-node scripts/e2e.mjs plugin/sunbird-mcp.js           # real plugin file ⟷ real bridge, fake phoenix
+
+# plugin — TypeScript sources build to the one file Sunbird loads
+cd plugin && npm install && npm run typecheck && npm run build && npm test && cd ..
+head -8 plugin/sunbird-mcp.js                        # the generated // @ banner
+
+# both halves together
+node scripts/e2e.mjs plugin/sunbird-mcp.js           # real bundle ⟷ real bridge, fake phoenix
 ```
 
 `scripts/e2e.mjs` needs the bridge running; it plays the host's `phoenix` object with canned Discord

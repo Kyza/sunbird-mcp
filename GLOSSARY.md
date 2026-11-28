@@ -5,8 +5,12 @@ Discord control for an agent running on the same desktop, through a Sunbird (Pho
 ## Language
 
 **Plugin**:
-The single `.js` file loaded into Sunbird from disk, holding the open connection to the Bridge and executing Ops with the user's own Discord session.
+The Discord-side half of the system: the TypeScript sources under `plugin/` that build into the Bundle, which holds the chain to the Bridge and executes Ops with the user's own session.
 _Avoid_: addon, extension, mod
+
+**Bundle**:
+The one file Sunbird actually loads, built from the Plugin's TypeScript sources by esbuild. Never edited by hand; the banner it opens with is generated from `manifest.ts`.
+_Avoid_: build, dist, output
 
 **Bridge**:
 The Rust daemon on loopback that is the MCP server, owns every Tool's logic, and queues Ops for the Plugin.
