@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 
-const DISCORD_BODY: &str = r#"{"id":"42","content":"hello from fake discord"}"#;
+const DISCORD_BODY: &str = r#"[{"id":"42","channel_id":"123","content":"hello from fake discord","timestamp":"2026-11-28T10:00:00.000000+00:00","edited_timestamp":null,"author":{"id":"7","username":"tester","global_name":"Sunbird MCP","collectibles":{"nameplate":{"sku_id":"1"}},"analytics_id":"x"},"attachments":[],"reactions":[],"collectibles":{"nameplate":{"sku_id":"1"}},"analytics_id":"y"}]"#;
 
 async fn body_json(response: reqwest::Response) -> Value {
     let content_type = response
@@ -93,16 +93,60 @@ async fn mcp_call(
     body_json(response).await
 }
 
-async fn report_all_tools(client: &reqwest::Client, base: &str, secret: &str) {
-    let all: Vec<&str> = sunbird_mcp::tools::ALL.to_vec();
+async fn report_switches(client: &reqwest::Client, base: &str, secret: &str, switches: &[&str]) {
     let response = client
-        .post(format!("{base}/tools"))
+        .post(format!("{base}/switches"))
         .header("x-bridge-secret", secret)
-        .json(&json!({"tools": all}))
+        .json(&json!({"switches": switches}))
         .send()
         .await
-        .expect("tools report");
+        .expect("switches report");
     assert_eq!(response.status(), reqwest::StatusCode::OK);
+}
+
+async fn list_names(
+    client: &reqwest::Client,
+    base: &str,
+    session: &str,
+    version: &str,
+) -> Vec<String> {
+    let listed = mcp_call(
+        client,
+        base,
+        session,
+        version,
+        json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}),
+    )
+    .await;
+    listed["result"]["tools"]
+        .as_array()
+        .expect("tools array")
+        .iter()
+        .map(|tool| tool["name"].as_str().unwrap().to_string())
+        .collect()
+}
+
+async fn call(
+    client: &reqwest::Client,
+    base: &str,
+    session: &str,
+    version: &str,
+    name: &str,
+    arguments: Value,
+) -> Value {
+    mcp_call(
+        client,
+        base,
+        session,
+        version,
+        json!({
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "tools/call",
+            "params": {"name": name, "arguments": arguments},
+        }),
+    )
+    .await
 }
 
 async fn fake_plugin(base: String, secret: String) {
@@ -122,6 +166,10 @@ async fn fake_plugin(base: String, secret: String) {
             continue;
         }
         let op: Value = response.json().await.expect("op body");
+        assert!(
+            op["switch"].is_string(),
+            "every Op carries its switch: {op}"
+        );
         let result = json!({
             "id": op["id"],
             "ok": true,
@@ -151,6 +199,10 @@ async fn bridge_accepts_mcp_and_relays_a_tool_call_through_the_chain() {
         client
             .get(format!("{base}/next?wait=0"))
             .header("x-bridge-secret", "wrong"),
+        client
+            .post(format!("{base}/switches"))
+            .header("x-bridge-secret", "wrong")
+            .json(&json!({"switches": []})),
     ] {
         assert_eq!(
             request.send().await.unwrap().status(),
@@ -161,17 +213,16 @@ async fn bridge_accepts_mcp_and_relays_a_tool_call_through_the_chain() {
     let (session, version) = mcp_session(&client, &base).await;
 
     // Fail closed: no switch reported yet, so no Tools are listed.
-    let listed = mcp_call(
-        &client,
-        &base,
-        &session,
-        &version,
-        json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}),
-    )
-    .await;
-    assert_eq!(listed["result"]["tools"].as_array().unwrap().len(), 0);
+    assert!(list_names(&client, &base, &session, &version)
+        .await
+        .is_empty());
 
-    report_all_tools(&client, &base, &secret.value).await;
+    // One switch on lists exactly the Tools it covers.
+    report_switches(&client, &base, &secret.value, &["react"]).await;
+    assert_eq!(
+        list_names(&client, &base, &session, &version).await,
+        ["discord_react", "discord_mark_read"]
+    );
 
     let health: Value = client
         .get(format!("{base}/health"))
@@ -183,40 +234,62 @@ async fn bridge_accepts_mcp_and_relays_a_tool_call_through_the_chain() {
         .await
         .unwrap();
     assert_eq!(health["plugin"], true);
-    assert_eq!(health["tools"].as_array().unwrap().len(), 16);
+    assert_eq!(health["switches"], json!(["react"]));
 
-    let listed = mcp_call(
+    // A Tool whose switch is off answers PROTOCOL's refusal, with no code.
+    let off = call(
         &client,
         &base,
         &session,
         &version,
-        json!({"jsonrpc": "2.0", "id": 3, "method": "tools/list"}),
+        "discord_get_messages",
+        json!({"channel_id": "123"}),
     )
     .await;
-    assert_eq!(listed["result"]["tools"].as_array().unwrap().len(), 16);
+    assert_eq!(off["result"]["isError"], true, "{off}");
+    assert_eq!(
+        off["result"]["content"][0]["text"],
+        r#"{"error":"tool discord_get_messages is switched off in the Sunbird plugin settings (switch: read_messages)"}"#
+    );
+
+    report_switches(&client, &base, &secret.value, &sunbird_mcp::tools::SWITCHES).await;
+    assert_eq!(
+        list_names(&client, &base, &session, &version).await.len(),
+        sunbird_mcp::tools::MAP.len()
+    );
 
     let plugin = tokio::spawn(fake_plugin(base.clone(), secret.value.clone()));
 
-    let called = mcp_call(
+    let called = call(
         &client,
         &base,
         &session,
         &version,
-        json!({
-            "jsonrpc": "2.0",
-            "id": 4,
-            "method": "tools/call",
-            "params": {
-                "name": "discord_read_messages",
-                "arguments": {"channel_id": "123", "limit": 10}
-            }
-        }),
+        "discord_get_messages",
+        json!({"channel_id": "123", "limit": 10}),
     )
     .await;
     plugin.abort();
 
     assert_eq!(called["result"]["isError"], false, "{called}");
-    assert_eq!(called["result"]["content"][0]["text"], DISCORD_BODY);
+    let text = called["result"]["content"][0]["text"].as_str().unwrap();
+    let answer: Value = serde_json::from_str(text).expect("a JSON answer");
+    assert_eq!(
+        answer,
+        json!({
+            "rows": [{
+                "id": "42",
+                "author": {"id": "7", "username": "tester", "global_name": "Sunbird MCP"},
+                "content": "hello from fake discord",
+                "timestamp": "2026-11-28T10:00:00.000000+00:00",
+                "edited_timestamp": null,
+                "reply_to": null,
+                "attachments": [],
+                "reactions": [],
+            }],
+            "more": null,
+        })
+    );
 }
 
 #[tokio::test]
@@ -227,20 +300,16 @@ async fn a_ui_tool_without_a_ui_map_entry_says_so() {
         .expect("server starts");
     let base = format!("http://{addr}");
     let client = reqwest::Client::new();
-    report_all_tools(&client, &base, &secret.value).await;
+    report_switches(&client, &base, &secret.value, &sunbird_mcp::tools::SWITCHES).await;
     let (session, version) = mcp_session(&client, &base).await;
 
-    let called = mcp_call(
+    let called = call(
         &client,
         &base,
         &session,
         &version,
-        json!({
-            "jsonrpc": "2.0",
-            "id": 2,
-            "method": "tools/call",
-            "params": {"name": "discord_set_presence", "arguments": {}}
-        }),
+        "discord_set_presence",
+        json!({}),
     )
     .await;
 

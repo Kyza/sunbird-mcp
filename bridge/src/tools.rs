@@ -3,25 +3,49 @@ use std::{collections::BTreeSet, sync::Arc};
 use rmcp::model::{JsonObject, Tool, ToolAnnotations};
 use serde_json::{json, Value};
 
-/// Every Tool the bridge knows, in list order.
-pub const ALL: [&str; 16] = [
-    "discord_list_conversations",
-    "discord_list_guilds",
-    "discord_list_channels",
-    "discord_list_members",
-    "discord_read_messages",
-    "discord_send_message",
-    "discord_reply",
-    "discord_edit_message",
-    "discord_delete_message",
-    "discord_react",
-    "discord_search_messages",
-    "discord_mark_read",
-    "discord_set_presence",
-    "discord_set_activity",
-    "discord_voice_state",
-    "discord_eval",
+/// The Tool→switch map (ADR 0007). One entry per Tool; the plugin gates on the name it receives.
+pub const MAP: [(&str, &str); 19] = [
+    ("discord_get_conversations", "read_channels"),
+    ("discord_get_guilds", "read_guilds"),
+    ("discord_get_channels", "read_channels"),
+    ("discord_get_messages", "read_messages"),
+    ("discord_search_messages", "read_messages"),
+    ("discord_search_members", "read_users"),
+    ("discord_get_user", "read_users"),
+    ("discord_get_guild", "read_guilds"),
+    ("discord_get_channel", "read_channels"),
+    ("discord_send_message", "send"),
+    ("discord_reply", "send"),
+    ("discord_edit_message", "edit"),
+    ("discord_delete_message", "delete"),
+    ("discord_react", "react"),
+    ("discord_mark_read", "react"),
+    ("discord_set_presence", "presence"),
+    ("discord_set_activity", "presence"),
+    ("discord_voice_state", "presence"),
+    ("discord_eval", "eval"),
 ];
+
+/// Every switch PROTOCOL names, in its order.
+pub const SWITCHES: [&str; 10] = [
+    "read_messages",
+    "read_channels",
+    "read_guilds",
+    "read_users",
+    "send",
+    "edit",
+    "delete",
+    "react",
+    "presence",
+    "eval",
+];
+
+/// The switch a Tool belongs to, and the proof that the Tool exists.
+pub fn switch_of(tool: &str) -> Option<&'static str> {
+    MAP.iter()
+        .find(|(name, _)| *name == tool)
+        .map(|(_, switch)| *switch)
+}
 
 pub enum OpSpec {
     Chain { op: &'static str, args: Value },
@@ -40,55 +64,91 @@ fn snowflake() -> Value {
     json!({"type": "string", "description": "Discord snowflake id"})
 }
 
+fn limit() -> Value {
+    json!({"type": "integer", "minimum": 1, "maximum": 100,
+           "description": "Rows to answer, at most 100"})
+}
+
+/// Tools in `MAP` order. A plural Tool's schema also carries `limit` and `after`.
 pub fn all() -> Vec<Tool> {
     vec![
         Tool::new(
-            "discord_list_conversations",
-            "List the signed-in user's DM and group-DM channels.",
-            schema(json!({}), &[]),
+            "discord_get_conversations",
+            "Get the signed-in user's DM and group-DM channels.",
+            schema(json!({"limit": limit(), "after": snowflake()}), &[]),
         ),
         Tool::new(
-            "discord_list_guilds",
-            "List the guilds (servers) the signed-in user belongs to.",
-            schema(json!({}), &[]),
+            "discord_get_guilds",
+            "Get the guilds (servers) the signed-in user belongs to.",
+            schema(json!({"limit": limit(), "after": snowflake()}), &[]),
         ),
         Tool::new(
-            "discord_list_channels",
-            "List the channels of a guild.",
-            schema(json!({"guild_id": snowflake()}), &["guild_id"]),
-        ),
-        Tool::new(
-            "discord_list_members",
-            "List members of a guild, one page at a time.",
+            "discord_get_channels",
+            "Get the channels of a guild.",
             schema(
-                json!({
-                    "guild_id": snowflake(),
-                    "limit": {"type": "integer", "minimum": 1, "maximum": 1000},
-                    "after": snowflake(),
-                }),
+                json!({"guild_id": snowflake(), "limit": limit(), "after": snowflake()}),
                 &["guild_id"],
             ),
         ),
         Tool::new(
-            "discord_read_messages",
-            "Read recent messages in a channel, newest first. Pass before to page backwards.",
+            "discord_get_messages",
+            "Get recent messages in a channel, newest first. Pass before to page backwards.",
             schema(
                 json!({
                     "channel_id": snowflake(),
-                    "limit": {"type": "integer", "minimum": 1, "maximum": 100},
+                    "limit": limit(),
                     "before": snowflake(),
+                    "after": snowflake(),
                 }),
                 &["channel_id"],
             ),
         ),
         Tool::new(
+            "discord_search_messages",
+            "Search a guild's messages by content.",
+            schema(
+                json!({
+                    "guild_id": snowflake(),
+                    "content": {"type": "string"},
+                    "limit": limit(),
+                    "after": snowflake(),
+                }),
+                &["guild_id", "content"],
+            ),
+        ),
+        Tool::new(
+            "discord_search_members",
+            "Search a guild's members by name. Unverified for user sessions: it may answer Missing Access.",
+            schema(
+                json!({
+                    "guild_id": snowflake(),
+                    "query": {"type": "string"},
+                    "limit": limit(),
+                    "after": snowflake(),
+                }),
+                &["guild_id", "query"],
+            ),
+        ),
+        Tool::new(
+            "discord_get_user",
+            "Get one user whole. Pass guild_id to include their member object there, if the session may read it.",
+            schema(json!({"user_id": snowflake(), "guild_id": snowflake()}), &["user_id"]),
+        ),
+        Tool::new(
+            "discord_get_guild",
+            "Get one guild whole, with member and presence counts.",
+            schema(json!({"guild_id": snowflake()}), &["guild_id"]),
+        ),
+        Tool::new(
+            "discord_get_channel",
+            "Get one channel whole.",
+            schema(json!({"channel_id": snowflake()}), &["channel_id"]),
+        ),
+        Tool::new(
             "discord_send_message",
             "Send a message to a channel as the signed-in user.",
             schema(
-                json!({
-                    "channel_id": snowflake(),
-                    "content": {"type": "string"},
-                }),
+                json!({"channel_id": snowflake(), "content": {"type": "string"}}),
                 &["channel_id", "content"],
             ),
         ),
@@ -121,10 +181,7 @@ pub fn all() -> Vec<Tool> {
             "discord_delete_message",
             "PERMANENTLY delete a message as the signed-in user. Destructive and irreversible.",
             schema(
-                json!({
-                    "channel_id": snowflake(),
-                    "message_id": snowflake(),
-                }),
+                json!({"channel_id": snowflake(), "message_id": snowflake()}),
                 &["channel_id", "message_id"],
             ),
         )
@@ -142,25 +199,10 @@ pub fn all() -> Vec<Tool> {
             ),
         ),
         Tool::new(
-            "discord_search_messages",
-            "Search a guild's messages by content.",
-            schema(
-                json!({
-                    "guild_id": snowflake(),
-                    "content": {"type": "string"},
-                    "limit": {"type": "integer", "minimum": 1, "maximum": 25},
-                }),
-                &["guild_id", "content"],
-            ),
-        ),
-        Tool::new(
             "discord_mark_read",
             "Mark a channel as read up to and including a message.",
             schema(
-                json!({
-                    "channel_id": snowflake(),
-                    "message_id": snowflake(),
-                }),
+                json!({"channel_id": snowflake(), "message_id": snowflake()}),
                 &["channel_id", "message_id"],
             ),
         ),
@@ -188,30 +230,23 @@ pub fn all() -> Vec<Tool> {
     ]
 }
 
-/// Only the Tools whose plugin switch is on. A tool nobody reported stays hidden.
+/// Only the Tools whose switch the plugin reports on. A switch nobody reported stays off.
 pub fn visible(enabled: &BTreeSet<String>) -> Vec<Tool> {
     all()
         .into_iter()
-        .filter(|tool| enabled.contains(tool.name.as_ref()))
+        .filter(|tool| switch_of(&tool.name).is_some_and(|switch| enabled.contains(switch)))
         .collect()
 }
 
 pub fn build_op(tool: &str, args: &serde_json::Map<String, Value>) -> Result<OpSpec, String> {
     match tool {
-        "discord_list_conversations" => Ok(http("GET", "/users/@me/channels".into(), None)),
-        "discord_list_guilds" => Ok(http("GET", "/users/@me/guilds".into(), None)),
-        "discord_list_channels" => {
+        "discord_get_conversations" => Ok(http("GET", "/users/@me/channels".into(), None)),
+        "discord_get_guilds" => Ok(http("GET", "/users/@me/guilds".into(), None)),
+        "discord_get_channels" => {
             let path = format!("/guilds/{}/channels", req(args, "guild_id")?);
             Ok(http("GET", path, None))
         }
-        "discord_list_members" => {
-            let path = query(
-                &format!("/guilds/{}/members", req(args, "guild_id")?),
-                &[("limit", opt(args, "limit")), ("after", opt(args, "after"))],
-            );
-            Ok(http("GET", path, None))
-        }
-        "discord_read_messages" => {
+        "discord_get_messages" => {
             let path = query(
                 &format!("/channels/{}/messages", req(args, "channel_id")?),
                 &[
@@ -219,6 +254,38 @@ pub fn build_op(tool: &str, args: &serde_json::Map<String, Value>) -> Result<OpS
                     ("before", opt(args, "before")),
                 ],
             );
+            Ok(http("GET", path, None))
+        }
+        "discord_search_messages" => {
+            let path = query(
+                &format!("/guilds/{}/messages/search", req(args, "guild_id")?),
+                &[
+                    ("content", Some(req(args, "content")?)),
+                    ("limit", opt(args, "limit")),
+                ],
+            );
+            Ok(http("GET", path, None))
+        }
+        "discord_search_members" => {
+            let path = query(
+                &format!("/guilds/{}/members/search", req(args, "guild_id")?),
+                &[
+                    ("query", Some(req(args, "query")?)),
+                    ("limit", opt(args, "limit")),
+                ],
+            );
+            Ok(http("GET", path, None))
+        }
+        "discord_get_user" => {
+            let path = format!("/users/{}", req(args, "user_id")?);
+            Ok(http("GET", path, None))
+        }
+        "discord_get_guild" => {
+            let path = format!("/guilds/{}?with_counts=true", req(args, "guild_id")?);
+            Ok(http("GET", path, None))
+        }
+        "discord_get_channel" => {
+            let path = format!("/channels/{}", req(args, "channel_id")?);
             Ok(http("GET", path, None))
         }
         "discord_send_message" => {
@@ -269,16 +336,6 @@ pub fn build_op(tool: &str, args: &serde_json::Map<String, Value>) -> Result<OpS
                 None,
             ))
         }
-        "discord_search_messages" => {
-            let path = query(
-                &format!("/guilds/{}/messages/search", req(args, "guild_id")?),
-                &[
-                    ("content", Some(req(args, "content")?)),
-                    ("limit", opt(args, "limit")),
-                ],
-            );
-            Ok(http("GET", path, None))
-        }
         "discord_mark_read" => {
             let channel_id = req(args, "channel_id")?;
             let message_id = req(args, "message_id")?;
@@ -295,6 +352,11 @@ pub fn build_op(tool: &str, args: &serde_json::Map<String, Value>) -> Result<OpS
         }),
         other => Err(format!("unknown tool: {other}")),
     }
+}
+
+/// `discord_get_user`'s optional second call: the member object, `null` when forbidden.
+pub fn member_path(guild_id: &str, user_id: &str) -> String {
+    format!("/guilds/{guild_id}/members/{user_id}")
 }
 
 fn http(method: &'static str, path: String, body: Option<Value>) -> OpSpec {
@@ -367,24 +429,55 @@ mod tests {
     }
 
     #[test]
+    fn every_tool_belongs_to_exactly_one_switch() {
+        let mut seen = BTreeSet::new();
+        for (tool, switch) in MAP {
+            assert!(seen.insert(tool), "{tool} appears twice in MAP");
+            assert!(
+                SWITCHES.contains(&switch),
+                "{tool} has unknown switch {switch}"
+            );
+        }
+    }
+
+    #[test]
+    fn every_switch_protocol_names_is_in_the_map() {
+        for switch in SWITCHES {
+            assert!(
+                MAP.iter().any(|(_, mapped)| *mapped == switch),
+                "switch {switch} covers no Tool"
+            );
+        }
+    }
+
+    #[test]
+    fn the_tool_list_is_the_map_in_order() {
+        let names: Vec<String> = all().iter().map(|tool| tool.name.to_string()).collect();
+        let mapped: Vec<&str> = MAP.iter().map(|(tool, _)| *tool).collect();
+        assert_eq!(names, mapped);
+    }
+
+    #[test]
     fn lists_nothing_before_the_plugin_reports_a_switch() {
         assert!(visible(&BTreeSet::new()).is_empty());
     }
 
     #[test]
-    fn lists_only_reported_switches_in_fixed_order() {
-        let enabled = BTreeSet::from(["discord_eval".to_string(), "discord_react".to_string()]);
+    fn one_switch_lists_every_tool_it_covers() {
+        let enabled = BTreeSet::from(["react".to_string()]);
         let names: Vec<String> = visible(&enabled)
             .iter()
             .map(|tool| tool.name.to_string())
             .collect();
-        assert_eq!(names, ["discord_react", "discord_eval"]);
-        assert_eq!(all().len(), ALL.len());
+        assert_eq!(names, ["discord_react", "discord_mark_read"]);
+
+        let enabled = BTreeSet::from(SWITCHES.map(str::to_string));
+        assert_eq!(visible(&enabled).len(), MAP.len());
     }
 
     #[test]
     fn every_http_tool_maps_to_its_discord_path_and_body() {
-        let (op, args) = chain("discord_list_conversations", json!({}));
+        let (op, args) = chain("discord_get_conversations", json!({}));
         assert_eq!(
             (op.as_str(), &args),
             (
@@ -393,32 +486,53 @@ mod tests {
             )
         );
 
-        let (_, args) = chain("discord_list_guilds", json!({}));
+        let (_, args) = chain("discord_get_guilds", json!({}));
         assert_eq!(args, json!({"method": "GET", "path": "/users/@me/guilds"}));
 
-        let (_, args) = chain("discord_list_channels", json!({"guild_id": "g1"}));
+        let (_, args) = chain("discord_get_channels", json!({"guild_id": "g1"}));
         assert_eq!(
             args,
             json!({"method": "GET", "path": "/guilds/g1/channels"})
         );
 
         let (_, args) = chain(
-            "discord_list_members",
-            json!({"guild_id": "g1", "limit": 5, "after": "9"}),
-        );
-        assert_eq!(
-            args,
-            json!({"method": "GET", "path": "/guilds/g1/members?limit=5&after=9"})
-        );
-
-        let (_, args) = chain(
-            "discord_read_messages",
-            json!({"channel_id": "c1", "limit": 5, "before": "m9"}),
+            "discord_get_messages",
+            json!({"channel_id": "c1", "limit": 5, "before": "m9", "after": "m1"}),
         );
         assert_eq!(
             args,
             json!({"method": "GET", "path": "/channels/c1/messages?limit=5&before=m9"})
         );
+
+        let (_, args) = chain(
+            "discord_search_messages",
+            json!({"guild_id": "g1", "content": "hello world", "limit": 5}),
+        );
+        assert_eq!(
+            args,
+            json!({"method": "GET", "path": "/guilds/g1/messages/search?content=hello%20world&limit=5"})
+        );
+
+        let (_, args) = chain(
+            "discord_search_members",
+            json!({"guild_id": "g1", "query": "tester", "limit": 10}),
+        );
+        assert_eq!(
+            args,
+            json!({"method": "GET", "path": "/guilds/g1/members/search?query=tester&limit=10"})
+        );
+
+        let (_, args) = chain("discord_get_user", json!({"user_id": "u1"}));
+        assert_eq!(args, json!({"method": "GET", "path": "/users/u1"}));
+
+        let (_, args) = chain("discord_get_guild", json!({"guild_id": "g1"}));
+        assert_eq!(
+            args,
+            json!({"method": "GET", "path": "/guilds/g1?with_counts=true"})
+        );
+
+        let (_, args) = chain("discord_get_channel", json!({"channel_id": "c1"}));
+        assert_eq!(args, json!({"method": "GET", "path": "/channels/c1"}));
 
         let (_, args) = chain(
             "discord_send_message",
@@ -474,15 +588,6 @@ mod tests {
         assert_eq!(
             args,
             json!({"method": "PUT", "path": "/channels/c1/messages/m1/reactions/%F0%9F%94%A5/@me"})
-        );
-
-        let (_, args) = chain(
-            "discord_search_messages",
-            json!({"guild_id": "g1", "content": "hello world", "limit": 5}),
-        );
-        assert_eq!(
-            args,
-            json!({"method": "GET", "path": "/guilds/g1/messages/search?content=hello%20world&limit=5"})
         );
 
         let (_, args) = chain(

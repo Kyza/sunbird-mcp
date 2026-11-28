@@ -18,6 +18,7 @@ pub const NO_PLUGIN: &str =
 pub struct Op {
     pub id: String,
     pub tool: String,
+    pub switch: String,
     pub op: String,
     pub args: Value,
 }
@@ -48,13 +49,21 @@ struct Inner {
 
 impl Chain {
     /// Queue an Op and wait up to [`CALL_TIMEOUT`] for its result.
-    pub async fn call(&self, tool: &str, op: &str, args: Value) -> Result<Value, String> {
-        self.call_timeout(tool, op, args, CALL_TIMEOUT).await
+    pub async fn call(
+        &self,
+        tool: &str,
+        switch: &str,
+        op: &str,
+        args: Value,
+    ) -> Result<Value, String> {
+        self.call_timeout(tool, switch, op, args, CALL_TIMEOUT)
+            .await
     }
 
     async fn call_timeout(
         &self,
         tool: &str,
+        switch: &str,
         op: &str,
         args: Value,
         timeout: Duration,
@@ -67,6 +76,7 @@ impl Chain {
             inner.queue.push_back(Op {
                 id: id.clone(),
                 tool: tool.to_string(),
+                switch: switch.to_string(),
                 op: op.to_string(),
                 args,
             });
@@ -176,13 +186,19 @@ mod tests {
             let chain = chain.clone();
             tokio::spawn(async move {
                 chain
-                    .call("discord_send_message", "http", json!({"method": "POST"}))
+                    .call(
+                        "discord_send_message",
+                        "send",
+                        "http",
+                        json!({"method": "POST"}),
+                    )
                     .await
             })
         };
 
         let op = waiting.await.unwrap().expect("held /next must see the op");
         assert_eq!(op.tool, "discord_send_message");
+        assert_eq!(op.switch, "send");
         assert_eq!(op.op, "http");
         assert_eq!(op.args, json!({"method": "POST"}));
 
@@ -205,11 +221,11 @@ mod tests {
         let chain = Arc::new(Chain::default());
         let one = {
             let chain = chain.clone();
-            tokio::spawn(async move { chain.call("a", "http", json!({})).await })
+            tokio::spawn(async move { chain.call("a", "react", "http", json!({})).await })
         };
         let two = {
             let chain = chain.clone();
-            tokio::spawn(async move { chain.call("b", "http", json!({})).await })
+            tokio::spawn(async move { chain.call("b", "send", "http", json!({})).await })
         };
 
         let first = chain.next(Duration::from_secs(1)).await.expect("first op");
@@ -243,7 +259,8 @@ mod tests {
         let chain = Chain::default();
         let error = chain
             .call_timeout(
-                "discord_list_guilds",
+                "discord_get_guilds",
+                "read_guilds",
                 "http",
                 json!({}),
                 Duration::from_millis(50),
@@ -261,7 +278,11 @@ mod tests {
         let chain = Arc::new(Chain::default());
         let answer = {
             let chain = chain.clone();
-            tokio::spawn(async move { chain.call("discord_eval", "eval", json!({})).await })
+            tokio::spawn(async move {
+                chain
+                    .call("discord_eval", "eval", "discord_eval", json!({}))
+                    .await
+            })
         };
         let op = chain.next(Duration::from_secs(1)).await.expect("op");
         chain

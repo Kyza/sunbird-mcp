@@ -30,12 +30,9 @@ for _ in $(seq 1 100); do
 done
 echo "health: $(api "$BASE/health")"
 
-api -X POST -H 'content-type: application/json' -d '{"tools":[
-  "discord_list_conversations","discord_list_guilds","discord_list_channels",
-  "discord_list_members","discord_read_messages","discord_send_message",
-  "discord_reply","discord_edit_message","discord_delete_message","discord_react",
-  "discord_search_messages","discord_mark_read","discord_set_presence",
-  "discord_set_activity","discord_voice_state","discord_eval"]}' "$BASE/tools"
+api -X POST -H 'content-type: application/json' -d '{"switches":[
+  "read_messages","read_channels","read_guilds","read_users",
+  "send","edit","delete","react","presence","eval"]}' "$BASE/switches"
 echo
 
 # Fake plugin: hold /next and answer every http op with a canned Discord body.
@@ -45,7 +42,7 @@ echo
         [ -n "$body" ] || { sleep 0.1; continue; }
         id=$(printf '%s' "$body" | python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])') || continue
         curl -sS -H "x-bridge-secret: $SECRET" -H 'content-type: application/json' \
-            -d "{\"id\":\"$id\",\"ok\":true,\"value\":{\"status\":200,\"body\":\"{\\\"id\\\":\\\"42\\\",\\\"content\\\":\\\"hello from smoke\\\"}\"}}" \
+            -d "{\"id\":\"$id\",\"ok\":true,\"value\":{\"status\":200,\"body\":\"[{\\\"id\\\":\\\"42\\\",\\\"channel_id\\\":\\\"123\\\",\\\"content\\\":\\\"hello from smoke\\\",\\\"author\\\":{\\\"id\\\":\\\"7\\\",\\\"username\\\":\\\"tester\\\"}}]\"}}" \
             "$BASE/result" >/dev/null
     done
 ) &
@@ -98,15 +95,18 @@ mcp() {
 
 LIST=$(mcp '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' | json_of)
 COUNT=$(printf '%s' "$LIST" | python3 -c 'import json,sys; print(len(json.load(sys.stdin)["result"]["tools"]))')
-[ "$COUNT" = 16 ] || { echo "FAIL: tools/list returned $COUNT"; exit 1; }
+[ "$COUNT" = 19 ] || { echo "FAIL: tools/list returned $COUNT"; exit 1; }
 echo "tools/list: $COUNT"
 
-CALL=$(mcp '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"discord_read_messages","arguments":{"channel_id":"123"}}}' | json_of)
+CALL=$(mcp '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"discord_get_messages","arguments":{"channel_id":"123"}}}' | json_of)
 printf '%s' "$CALL" | python3 -c '
 import json, sys
 result = json.load(sys.stdin)["result"]
 assert result["isError"] is False, result
-assert "hello from smoke" in result["content"][0]["text"], result
+answer = json.loads(result["content"][0]["text"])
+assert answer["more"] is None, answer
+assert answer["rows"][0]["content"] == "hello from smoke", answer
+assert answer["rows"][0]["author"]["username"] == "tester", answer
 print("tools/call:", result["content"][0]["text"])
 '
 echo "smoke: PASS"
