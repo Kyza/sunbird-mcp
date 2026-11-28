@@ -1,0 +1,45 @@
+# sunbird-mcp
+
+Discord control for an agent running on the same desktop, through a Sunbird (Phoenix) plugin and a local bridge.
+
+## Language
+
+**Plugin**:
+The single `.js` file loaded into Sunbird from disk, holding the open connection to the Bridge and executing Ops with the user's own Discord session.
+_Avoid_: addon, extension, mod
+
+**Bridge**:
+The Rust daemon on loopback that is the MCP server, owns every Tool's logic, and queues Ops for the Plugin.
+_Avoid_: server, proxy, gateway
+
+**Chain**:
+The sequence next → exec → result → next that the Plugin keeps going by holding each request open until the Bridge answers. It is the only thing that lets the Bridge reach the Plugin.
+_Avoid_: polling, heartbeat, socket
+
+**Op**:
+One execution primitive the Plugin implements — an HTTP call as the user, a read or dispatch of the client's view tree, an eval. Ops are what the Plugin can do; Tools are what the model can ask for.
+_Avoid_: action, command, verb
+
+**Tool**:
+One MCP tool, as the model sees it. Each Tool maps to exactly one Tool switch and one Op.
+_Avoid_: endpoint, function, capability
+
+**Tool switch**:
+A per-Tool on/off setting in the Plugin's own settings, off by default. The Plugin refuses an Op whose Tool switch is off, whoever asked.
+_Avoid_: permission, flag, scope
+
+**Eval**:
+The Op that runs arbitrary JavaScript inside the Plugin, with full `phoenix` access and the user's session. While its switch is on it bypasses every other Tool switch.
+_Avoid_: shell, console, exec
+
+**Session call**:
+One Discord REST request the Plugin makes as the signed-in user, through the client's own HTTP stack.
+_Avoid_: API call, request
+
+**UI map**:
+The table of the current Discord build's accessibility ids that the Bridge needs to reach a client-side action, kept in `ui.json` and rebuilt when a build moves things.
+_Avoid_: selectors, locators
+
+**UI automation**:
+Driving Discord's own interface — finding a view, dispatching a press — to reach actions the API cannot originate, such as presence and voice state.
+_Avoid_: scraping, hacking
