@@ -94,6 +94,27 @@ DevTools):
 | Plugin log: "chain stopped after 3 failures" | bridge was down when the chain re-armed; press Reconnect |
 | `no UI map entry …` | that client-side tool has not been mapped for your Discord build yet |
 
+## Importing into MCP Inspector
+
+Two files, two different audiences, both in `inspector/`:
+
+| File | What it is |
+|---|---|
+| `client-config.json` | the `mcpServers` block any MCP client reads — Claude Desktop, Cursor, Cline, VS Code, and Hermes as `mcp_servers` |
+| `server.json` | the server's own MCP Registry `server.json` (name / description / version / `remotes[]`), validated against the published 2025-12-11 schema |
+
+In the Inspector: **Servers → Add Servers →** import from a client config or from a registry
+`server.json`. The import merges into the Inspector's own catalog, asking overwrite/skip/rename if the
+id is taken. To evaluate without touching the catalog:
+
+```bash
+npx @modelcontextprotocol/inspector --config inspector/client-config.json
+```
+
+No header is needed — `/mcp` is loopback and unauthenticated. Leave protocol era at its default
+(`legacy`): the bridge runs a session-based Streamable HTTP server. The Inspector only ever sees the
+Tools whose switches are on.
+
 ## Development
 
 ```bash

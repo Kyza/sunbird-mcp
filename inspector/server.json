@@ -1,0 +1,13 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "dev.sunbird-mcp/sunbird-mcp",
+  "title": "sunbird-mcp",
+  "description": "Control your Discord through a local Sunbird plugin, as your signed-in self.",
+  "version": "0.1.0",
+  "remotes": [
+    {
+      "type": "streamable-http",
+      "url": "http://127.0.0.1:8787/mcp"
+    }
+  ]
+}
