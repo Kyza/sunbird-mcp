@@ -43,27 +43,58 @@ switch; while it is on, every other switch is moot.
 Each Tool maps to exactly one switch name and one Op. Switched-off Tools are hidden from
 `tools/list`.
 
-| Tool | Op | Discord path |
-|---|---|---|
-| `discord_list_conversations` | http | `GET /users/@me/channels` |
-| `discord_list_guilds` | http | `GET /users/@me/guilds` |
-| `discord_list_channels` | http | `GET /guilds/{guild_id}/channels` |
-| `discord_list_members` | http | `GET /guilds/{guild_id}/members?limit=&after=` |
-| `discord_read_messages` | http | `GET /channels/{channel_id}/messages?limit=&before=` |
-| `discord_send_message` | http | `POST /channels/{channel_id}/messages` |
-| `discord_reply` | http | `POST /channels/{channel_id}/messages` + `message_reference` |
-| `discord_edit_message` | http | `PATCH /channels/{channel_id}/messages/{message_id}` |
-| `discord_delete_message` | http | `DELETE /channels/{channel_id}/messages/{message_id}` |
-| `discord_react` | http | `PUT /channels/{channel_id}/messages/{message_id}/reactions/{emoji}/@me` |
-| `discord_search_messages` | http | `GET /guilds/{guild_id}/messages/search?content=&limit=` |
-| `discord_mark_read` | http | `POST /channels/{channel_id}/messages/{message_id}/ack` |
-| `discord_set_presence` | ui | UI map `presence` |
-| `discord_set_activity` | ui | UI map `activity` |
-| `discord_voice_state` | ui | UI map `voice` |
-| `discord_eval` | eval | — |
+### List tools — Rows
 
-A Tool whose UI map entry is missing returns
-`{"error": "no UI map entry for <tool>; run the probe and fill ui.json"}` — never a guess.
+One Row per line, fields separated by two spaces, no JSON, ids first. At most 100 Rows; when more
+remain, the last line is `… N more (after=<last id>)` and the same Tool takes `after` to continue.
+
+| Tool | Row |
+|---|---|
+| `discord_list_conversations` | `<channel_id>  dm\|group  <name>` — a group lists up to 4 recipients then `+N` |
+| `discord_list_guilds` | `<guild_id>  <name>` |
+| `discord_list_channels` | `<channel_id>  <#name\|name>  [voice\|forum\|announcement]` — categories omitted |
+| `discord_search_members` | `<user_id>  <username>  [<global name>]` |
+| `discord_read_messages` | `<message_id>  <MM-DD HH:MM>  <author>: <content>` |
+| `discord_search_messages` | `<channel_id>/<message_id>  <MM-DD HH:MM>  <author>: <content>` |
+
+Message rows end with markers when they apply: `[reply to <id>]` first, then `(edited)`, then
+`[+N <filename>]` per attachment. Content is whitespace-collapsed, cut at 300 characters with `…`, and
+`<@id>` becomes `@name` when the mention resolves.
+
+### Detail tools — one block
+
+`discord_get_user (user_id, [guild_id])`, `discord_get_guild (guild_id)`, `discord_get_channel
+(channel_id)`. First line is the name; the rest is two-space-indented `key: value`, only the keys that
+are set:
+
+```
+<username> (<global name>)
+  id: 000000000000000000
+  created: 2016-05-14
+  avatar: https://cdn.discordapp.com/avatars/…png
+  in <guild>: nick saza, joined 2021-03-02, roles: member, artist
+```
+
+`discord_get_guild` adds `members`, `owner`, `created`, `description`. `discord_get_channel` adds `kind`,
+`topic`, `slowmode`, `nsfw`, `parent`, `members`. A key the session cannot read is printed as
+`(not accessible)`, never as an error.
+
+### Writes — one line
+
+`discord_send_message` and `discord_reply` → `sent <message_id> in <channel_id>`; `discord_edit_message` →
+`edited <message_id>`; `discord_delete_message` → `deleted <message_id>`; `discord_react` →
+`reacted <emoji> to <message_id>`; `discord_mark_read` → `read up to <message_id>`.
+
+### Errors — one line
+
+`error: <Discord's message> (<code>)`, e.g. `error: Missing Access (50001)`. A Tool that is switched
+off, a missing UI map entry, and a non-2xx Discord answer all take this shape.
+
+### UI tools
+
+`discord_set_presence`, `discord_set_activity`, `discord_voice_state` resolve their ids from `ui.json`
+and answer `error: no UI map entry for <tool>; run the probe and fill ui.json` when the entry is
+missing — never a guess.
 
 ## UI map (provisional shape)
 
