@@ -1,6 +1,10 @@
-# Tool answers are JSON with a per-tool field whitelist
+# Plural Tool answers are whitelisted JSON
 
 **Status:** proposed — agreed, not yet built
+
+**Amended by ADR 0008:** this whitelist governs the plural Tools only. `discord_get_user`,
+`discord_get_guild` and `discord_get_channel` answer the entity whole, because a caller asking for one
+thing by id cannot afford to be missing a field.
 
 **This reverses an earlier decision in this same document's history.** Text Rows were agreed first
 (`id  name` lines, ~15× smaller than raw JSON), then dropped: JSON is what a client parses without

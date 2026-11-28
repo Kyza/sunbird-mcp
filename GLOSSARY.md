@@ -29,11 +29,11 @@ One object in a plural Tool's answer: the entity's id and only the fields needed
 _Avoid_: record, item
 
 **Plural tool**:
-A `get_<things>` Tool that answers an array of Rows, capped, with the remainder offered as `after=<last id>`.
+A `get_<things>` Tool that answers an array of whitelisted Rows — ids and names only — capped, with the remainder offered as `after=<last id>`.
 _Avoid_: list tool, index, browse
 
 **Detail tool**:
-A `get_<thing>` Tool that answers one entity's readable fields, looked up by the id a plural answer gave.
+A `get_<thing>` Tool that answers one entity whole, unprojected, looked up by the id a plural answer gave.
 _Avoid_: info, profile, lookup
 
 **Whitelist**:

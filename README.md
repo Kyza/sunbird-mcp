@@ -52,10 +52,10 @@ Start a new session (or `/reload-mcp`) after flipping a switch, so the tool list
 |---|---|---|
 | `discord_get_conversations` | `read_channels` | DMs and group DMs |
 | `discord_get_channels` | `read_channels` | A server's channels |
-| `discord_get_channel` | `read_channels` | One channel's topic, slowmode, parent |
+| `discord_get_channel` | `read_channels` | One channel whole |
 | `discord_get_guilds` | `read_guilds` | Your servers |
-| `discord_get_guild` | `read_guilds` | One server's counts and description |
-| `discord_get_user` | `read_users` | One user, plus their membership when a guild is given |
+| `discord_get_guild` | `read_guilds` | One server whole, with member counts |
+| `discord_get_user` | `read_users` | One user whole, plus membership when a guild is given |
 | `discord_search_members` | `read_users` | Members by name (unverified for user sessions) |
 | `discord_get_messages` | `read_messages` | A channel's messages |
 | `discord_search_messages` | `read_messages` | Search a server |
@@ -70,8 +70,8 @@ Start a new session (or `/reload-mcp`) after flipping a switch, so the tool list
 | `discord_voice_state` | `presence` | Join/leave/mute, via the client UI |
 | `discord_eval` | `eval` | **Runs arbitrary JS as you and bypasses every other switch** |
 
-Every switch is off until you turn it on. Answers are compact JSON with a per-tool field whitelist —
-see `PROTOCOL.md`.
+Every switch is off until you turn it on. Plural tools answer compact JSON with a field whitelist; detail
+tools answer the entity whole — see `PROTOCOL.md`.
 
 No file uploads: the plugin's request body is JSON or text only
 ([docs/adr/0004](docs/adr/0004-no-file-uploads.md)).

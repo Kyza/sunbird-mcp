@@ -64,8 +64,8 @@ Tool it covers.
 
 ### Output — compact JSON, whitelisted
 
-Every answer is JSON. Plural Tools answer an envelope; Detail Tools one object; writes one small
-object; failures one `{"error": …}`. Enum numbers become words where the number would mean nothing to a
+Every answer is JSON. Plural Tools answer an envelope of whitelisted Rows; Detail Tools answer the
+entity whole; writes one small object; failures one `{"error": …}`. Enum numbers become words where the number would mean nothing to a
 caller; timestamps stay as Discord's RFC3339, untruncated; content is untruncated.
 
 Plural envelope, always the same shape:
@@ -86,9 +86,20 @@ the bridge fetches once and slices from `after`, so the whole list is one API ca
 | `discord_get_messages` (channel_id, limit, before) | `{id, author, content, timestamp, edited_timestamp, reply_to, attachments, reactions}` |
 | `discord_search_messages` (guild_id, content, limit) | the same object plus `channel_id` |
 | `discord_search_members` (guild_id, query, limit) | `{id, username, global_name, nick}` — unverified for user sessions, see ADR 0006 |
-| `discord_get_user` (user_id, [guild_id]) | `{id, username, global_name, bot, created_at, avatar_url, guild}` |
-| `discord_get_guild` (guild_id) | `{id, name, description, owner_id, member_count, created_at, icon_url}` |
-| `discord_get_channel` (channel_id) | `{id, name, type, topic, slowmode, nsfw, parent, member_count}` |
+| `discord_get_user` (user_id, [guild_id]) | the user object whole; see below |
+| `discord_get_guild` (guild_id) | the guild object whole, `?with_counts=true` |
+| `discord_get_channel` (channel_id) | the channel object whole |
+
+Detail Tools take no whitelist:
+
+```
+discord_get_user    → {"user": <GET /users/{id}>, "member": <member object> | null}
+discord_get_guild   → <GET /guilds/{id}?with_counts=true>
+discord_get_channel → <GET /channels/{id}>
+```
+
+`member` is fetched only when `guild_id` is given, and is `null` when the session may not read it — a
+detail call never fails because half of it is forbidden.
 
 Nested shapes, used above:
 
@@ -97,8 +108,6 @@ Nested shapes, used above:
   `content` is empty, so this is where its text lives
 - `attachments[]`: `{filename, url, content_type, size}`
 - `reactions[]`: `{emoji, count, me}`
-- `guild` in `discord_get_user`: `null`, or `{id, nick, joined_at, roles}`; a member lookup the session cannot
-  read degrades to `null` rather than failing
 
 ### Writes
 
