@@ -1,6 +1,6 @@
 # The Bridge is the MCP server; the Plugin holds the connection open
 
-**Status:** proposed — agreed, not yet built
+**Status:** accepted
 
 A Sunbird plugin runs in a locked-down QuickJS host: no socket API, no `setTimeout`/`setInterval`, and nothing can dial into it (`crates/runtime/phoenix.d.ts`, `crates/runtime/src/js/mod.rs`). It cannot host an MCP server and cannot poll. So the MCP server is a separate loopback daemon, and the plugin keeps the wire open from its side by holding a request until the bridge answers.
 

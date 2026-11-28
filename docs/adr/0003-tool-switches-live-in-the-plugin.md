@@ -1,6 +1,6 @@
 # Tool switches live in the plugin and default to off
 
-**Status:** proposed — agreed, not yet built
+**Status:** accepted
 
 Each Tool is a switch in the plugin's own settings, off until turned on. The plugin checks the switch for the Tool named in every Op it receives and refuses the ones that are off, so the bridge cannot widen its own authority and a stale tool list cannot act. The bridge also hides switched-off Tools from `tools/list`, so the model never sees a door it cannot open; a switch flipped mid-session shows up on the next session or `/reload-mcp`.
 

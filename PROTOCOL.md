@@ -65,6 +65,18 @@ Each Tool maps to exactly one switch name and one Op. Switched-off Tools are hid
 A Tool whose UI map entry is missing returns
 `{"error": "no UI map entry for <tool>; run the probe and fill ui.json"}` — never a guess.
 
+## UI map (provisional shape)
+
+`ui.json` is filled by the probe, not by hand-waving. Current shape, one entry per client-side Tool:
+
+```json
+{ "presence": { "op": "ui.dispatch", "args": { "node": 7, "event": "press" } } }
+```
+
+Known gap, to be settled by the probe: the args are fixed, so `discord_voice_state` cannot yet take a
+channel id from the model. When the probe shows which node a channel row is, the entry grows argument
+substitution (`{{channel_id}}`) and this section is rewritten.
+
 ## Files
 
 ```
