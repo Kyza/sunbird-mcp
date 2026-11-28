@@ -32,10 +32,10 @@ current even after a bridge restart.
 | `ui.tree` | `{from?, depth?}` | `[{id, kind, accessibilityId, parent, children}, ...]` |
 | `ui.dispatch` | `{node, event, payload?}` | `bool` |
 | `ui.patchProps` | `{match, patch}` | `bool` |
-| `eval` | `{code}` | whatever the code returns, JSON-stringified; promises awaited |
+| `discord_eval` | `{code}` | whatever the code returns, JSON-stringified; promises awaited |
 
 The plugin refuses any Op whose `tool` switch is off, with
-`{"error": "tool <name> is switched off in the Sunbird plugin settings"}`. `eval` is itself a Tool
+`{"error": "tool <name> is switched off in the Sunbird plugin settings"}`. `discord_eval` is itself a Tool
 switch; while it is on, every other switch is moot.
 
 ## Tools
@@ -43,58 +43,60 @@ switch; while it is on, every other switch is moot.
 Each Tool maps to exactly one switch name and one Op. Switched-off Tools are hidden from
 `tools/list`.
 
-### List tools — Rows
+### Output — compact JSON, whitelisted
 
-One Row per line, fields separated by two spaces, no JSON, ids first. At most 100 Rows; when more
-remain, the last line is `… N more (after=<last id>)` and the same Tool takes `after` to continue.
+Every answer is JSON. Plural Tools answer an envelope; Detail Tools one object; writes one small
+object; failures one `{"error": …}`. Enum numbers become words where the number would mean nothing to a
+caller; timestamps stay as Discord's RFC3339, untruncated; content is untruncated.
 
-| Tool | Row |
+Plural envelope, always the same shape:
+
+```json
+{"rows": [ … ], "more": null}
+{"rows": [ … ], "more": {"after": "<last row id>", "remaining": 114}}
+```
+
+At most 100 Rows per answer. Discord has no cursor for `/users/@me/guilds` or `/users/@me/channels`;
+the bridge fetches once and slices from `after`, so the whole list is one API call.
+
+| Tool | Row / object |
 |---|---|
-| `discord_list_conversations` | `<channel_id>  dm\|group  <name>` — a group lists up to 4 recipients then `+N` |
-| `discord_list_guilds` | `<guild_id>  <name>` |
-| `discord_list_channels` | `<channel_id>  <#name\|name>  [voice\|forum\|announcement]` — categories omitted |
-| `discord_search_members` | `<user_id>  <username>  [<global name>]` |
-| `discord_read_messages` | `<message_id>  <MM-DD HH:MM>  <author>: <content>` |
-| `discord_search_messages` | `<channel_id>/<message_id>  <MM-DD HH:MM>  <author>: <content>` |
+| `discord_get_conversations` | `{id, type, name, recipients}` — `type` is `dm` or `group`; `recipients[]` is `{id, username, global_name}` |
+| `discord_get_guilds` | `{id, name, owner}` |
+| `discord_get_channels` (guild_id) | `{id, name, type, parent}` — `type` is `text`, `voice`, `announcement`, `stage`, `forum` or `media`; categories omitted |
+| `discord_get_messages` (channel_id, limit, before) | `{id, author, content, timestamp, edited_timestamp, reply_to, attachments, reactions}` |
+| `discord_search_messages` (guild_id, content, limit) | the same object plus `channel_id` |
+| `discord_search_members` (guild_id, query, limit) | `{id, username, global_name, nick}` — unverified for user sessions, see ADR 0006 |
+| `discord_get_user` (user_id, [guild_id]) | `{id, username, global_name, bot, created_at, avatar_url, guild}` |
+| `discord_get_guild` (guild_id) | `{id, name, description, owner_id, member_count, created_at, icon_url}` |
+| `discord_get_channel` (channel_id) | `{id, name, type, topic, slowmode, nsfw, parent, member_count}` |
 
-Message rows end with markers when they apply: `[reply to <id>]` first, then `(edited)`, then
-`[+N <filename>]` per attachment. Content is whitespace-collapsed, cut at 300 characters with `…`, and
-`<@id>` becomes `@name` when the mention resolves.
+Nested shapes, used above:
 
-### Detail tools — one block
+- `author`: `{id, username, global_name}`
+- `reply_to`: `null`, or `{id, author, content}` taken from `referenced_message` — a reply's own
+  `content` is empty, so this is where its text lives
+- `attachments[]`: `{filename, url, content_type, size}`
+- `reactions[]`: `{emoji, count, me}`
+- `guild` in `discord_get_user`: `null`, or `{id, nick, joined_at, roles}`; a member lookup the session cannot
+  read degrades to `null` rather than failing
 
-`discord_get_user (user_id, [guild_id])`, `discord_get_guild (guild_id)`, `discord_get_channel
-(channel_id)`. First line is the name; the rest is two-space-indented `key: value`, only the keys that
-are set:
+### Writes
 
-```
-<username> (<global name>)
-  id: 000000000000000000
-  created: 2016-05-14
-  avatar: https://cdn.discordapp.com/avatars/…png
-  in <guild>: nick saza, joined 2021-03-02, roles: member, artist
-```
+| Tool | Answer |
+|---|---|
+| `discord_send_message`, `discord_reply` | `{id, channel_id}` |
+| `discord_edit_message` | `{id, edited_timestamp}` |
+| `discord_delete_message` | `{deleted: <message_id>}` |
+| `discord_react` | `{emoji, message_id}` |
+| `discord_mark_read` | `{read_up_to: <message_id>}` |
 
-`discord_get_guild` adds `members`, `owner`, `created`, `description`. `discord_get_channel` adds `kind`,
-`topic`, `slowmode`, `nsfw`, `parent`, `members`. A key the session cannot read is printed as
-`(not accessible)`, never as an error.
+### Failures
 
-### Writes — one line
-
-`discord_send_message` and `discord_reply` → `sent <message_id> in <channel_id>`; `discord_edit_message` →
-`edited <message_id>`; `discord_delete_message` → `deleted <message_id>`; `discord_react` →
-`reacted <emoji> to <message_id>`; `discord_mark_read` → `read up to <message_id>`.
-
-### Errors — one line
-
-`error: <Discord's message> (<code>)`, e.g. `error: Missing Access (50001)`. A Tool that is switched
-off, a missing UI map entry, and a non-2xx Discord answer all take this shape.
-
-### UI tools
-
-`discord_set_presence`, `discord_set_activity`, `discord_voice_state` resolve their ids from `ui.json`
-and answer `error: no UI map entry for <tool>; run the probe and fill ui.json` when the entry is
-missing — never a guess.
+`{"error": "<Discord's message>", "code": <code>}`, e.g. `{"error": "Missing Access", "code": 50001}`.
+A switched-off Tool answers `{"error": "tool <name> is switched off in the Sunbird plugin settings"}`
+with no code. UI Tools answer `{"error": "no UI map entry for <tool>; run the probe and fill ui.json"}`
+when `ui.json` lacks their entry — never a guess.
 
 ## UI map (provisional shape)
 

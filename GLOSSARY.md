@@ -25,16 +25,20 @@ One MCP tool, as the model sees it. Each Tool maps to exactly one Tool switch an
 _Avoid_: endpoint, function, capability
 
 **Row**:
-One line of a List tool's answer: the entity's id, then the few fields needed to choose it, separated by two spaces. Never JSON.
-_Avoid_: record, item, object
+One object in a plural Tool's answer: the entity's id and only the fields needed to choose the next call.
+_Avoid_: record, item
 
-**List tool**:
-A Tool that answers with Rows — ids and names only, capped, with the remainder offered as `after=<last id>`.
-_Avoid_: index, browse, search
+**Plural tool**:
+A `get_<things>` Tool that answers an array of Rows, capped, with the remainder offered as `after=<last id>`.
+_Avoid_: list tool, index, browse
 
 **Detail tool**:
-A Tool that answers with one entity's full text block, looked up by id, for when a Row is not enough.
+A `get_<thing>` Tool that answers one entity's readable fields, looked up by the id a plural answer gave.
 _Avoid_: info, profile, lookup
+
+**Whitelist**:
+The exact set of fields a Tool may emit, held in the bridge. Anything outside it never reaches the model.
+_Avoid_: filter, projection, mask
 
 **Tool switch**:
 A per-Tool on/off setting in the Plugin's own settings, off by default. The Plugin refuses an Op whose Tool switch is off, whoever asked.
