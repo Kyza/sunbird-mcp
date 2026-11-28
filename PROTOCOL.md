@@ -32,12 +32,12 @@ bridge restart.
 | `ui.tree` | `{from?, depth?}` | `[{id, kind, accessibilityId, parent, children}, ...]` |
 | `ui.dispatch` | `{node, event, payload?}` | `bool` |
 | `ui.patchProps` | `{match, patch}` | `bool` |
-| `discord_eval` | `{code}` | whatever the code returns, JSON-stringified; promises awaited |
+| `eval` | `{code}` | whatever the code returns, JSON-stringified; promises awaited |
 
 The plugin refuses any Op whose `switch` is off, with
 `{"error": "tool <name> is switched off in the Sunbird plugin settings (switch: <switch>)"}`. The
-Tool→switch map is the bridge's (ADR 0007); the plugin only reads `settings[<switch>]`. `discord_eval`
-carries its own switch; while that one is on, every other switch is moot.
+Tool→switch map is the bridge's (ADR 0007); the plugin only reads `settings[<switch>]`. The `eval` Op
+carries the `eval` switch; while that one is on, every other switch is moot.
 
 ## Tools
 
@@ -122,8 +122,9 @@ Nested shapes, used above:
 ### Failures
 
 `{"error": "<Discord's message>", "code": <code>}`, e.g. `{"error": "Missing Access", "code": 50001}`.
-A switched-off Tool answers `{"error": "tool <name> is switched off in the Sunbird plugin settings"}`
-with no code. UI Tools answer `{"error": "no UI map entry for <tool>; run the probe and fill ui.json"}`
+A switched-off Tool answers
+`{"error": "tool <name> is switched off in the Sunbird plugin settings (switch: <switch>)"}` with no
+code — the same text the plugin uses when it refuses, so a caller cannot tell which side said no. UI Tools answer `{"error": "no UI map entry for <tool>; run the probe and fill ui.json"}`
 when `ui.json` lacks their entry — never a guess.
 
 ## UI map (provisional shape)
