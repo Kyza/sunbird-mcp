@@ -70,6 +70,21 @@ Start a new session (or `/reload-mcp`) after flipping a switch, so the tool list
 No file uploads: the plugin's request body is JSON or text only
 ([docs/adr/0004](docs/adr/0004-no-file-uploads.md)).
 
+## Setting things without the client UI
+
+Pressing **Edit** on a setting segfaults Sunbird on this Linux build (the crash record says `code: 11`,
+SIGSEGV, in the settings modal — the same GPUI text field every text, number and secret row opens), so
+the edit box is off limits. Switch rows and button rows use a different action and are fine.
+
+Set anything through the runtime instead, while the debug shell is up (Settings → Sunbird → Open
+DevTools):
+
+```bash
+./scripts/plugin-setting.sh secret <value>        # the bridge secret
+./scripts/plugin-setting.sh --on discord_react    # a tool switch on / --off
+./scripts/plugin-setting.sh --press reconnect     # the Reconnect button
+```
+
 ## When it stops working
 
 | Symptom | Cause |
