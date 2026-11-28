@@ -30,6 +30,7 @@ use serde_json::{json, Map, Value};
 
 use crate::{
     chain::{Chain, OpResult},
+    project,
     secret::{ct_eq, load_or_create, Secret},
     tools::{self, OpSpec},
     ui,
@@ -39,7 +40,7 @@ pub struct Bridge {
     pub secret: String,
     pub config_dir: PathBuf,
     pub chain: Chain,
-    enabled: RwLock<BTreeSet<String>>,
+    switches: RwLock<BTreeSet<String>>,
     last_seen: RwLock<Option<Instant>>,
 }
 
@@ -49,18 +50,18 @@ impl Bridge {
             secret,
             config_dir,
             chain: Chain::default(),
-            enabled: RwLock::new(BTreeSet::new()),
+            switches: RwLock::new(BTreeSet::new()),
             last_seen: RwLock::new(None),
         }
     }
 
     /// The newest report wins, including an empty one (fail closed).
-    fn set_tools(&self, names: impl IntoIterator<Item = String>) {
-        *self.enabled.write().unwrap() = names.into_iter().collect();
+    fn set_switches(&self, names: impl IntoIterator<Item = String>) {
+        *self.switches.write().unwrap() = names.into_iter().collect();
     }
 
-    fn enabled(&self) -> BTreeSet<String> {
-        self.enabled.read().unwrap().clone()
+    fn switches(&self) -> BTreeSet<String> {
+        self.switches.read().unwrap().clone()
     }
 
     fn saw_plugin(&self) {
@@ -106,7 +107,7 @@ fn router(state: Arc<Bridge>) -> Router {
     Router::new()
         .route("/next", get(next))
         .route("/result", post(result))
-        .route("/tools", post(report_tools))
+        .route("/switches", post(report_switches))
         .route("/health", get(health))
         .nest_service("/mcp", mcp)
         .with_state(state)
@@ -130,7 +131,15 @@ fn unauthorized() -> Response {
 #[derive(Deserialize)]
 struct NextQuery {
     wait: Option<u64>,
-    tools: Option<String>,
+    switches: Option<String>,
+}
+
+fn csv(reported: &str) -> Vec<String> {
+    reported
+        .split(',')
+        .filter(|name| !name.is_empty())
+        .map(str::to_string)
+        .collect()
 }
 
 async fn next(
@@ -141,13 +150,8 @@ async fn next(
     if !authorized(&state, &headers) {
         return unauthorized();
     }
-    if let Some(reported) = query.tools.as_deref() {
-        state.set_tools(
-            reported
-                .split(',')
-                .filter(|name| !name.is_empty())
-                .map(str::to_string),
-        );
+    if let Some(reported) = query.switches.as_deref() {
+        state.set_switches(csv(reported));
     }
     state.saw_plugin();
     let wait = query.wait.unwrap_or(10).min(10);
@@ -170,19 +174,19 @@ async fn result(
 }
 
 #[derive(Deserialize)]
-struct ToolsBody {
-    tools: Vec<String>,
+struct SwitchesBody {
+    switches: Vec<String>,
 }
 
-async fn report_tools(
+async fn report_switches(
     State(state): State<Arc<Bridge>>,
     headers: HeaderMap,
-    Json(body): Json<ToolsBody>,
+    Json(body): Json<SwitchesBody>,
 ) -> Response {
     if !authorized(&state, &headers) {
         return unauthorized();
     }
-    state.set_tools(body.tools);
+    state.set_switches(body.switches);
     state.saw_plugin();
     Json(json!({})).into_response()
 }
@@ -193,7 +197,7 @@ async fn health(State(state): State<Arc<Bridge>>, headers: HeaderMap) -> Respons
     }
     Json(json!({
         "plugin": state.plugin_alive(),
-        "tools": state.enabled().into_iter().collect::<Vec<_>>(),
+        "switches": state.switches().into_iter().collect::<Vec<_>>(),
     }))
     .into_response()
 }
@@ -218,7 +222,7 @@ impl ServerHandler for Handler {
         _context: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, ErrorData> {
         Ok(ListToolsResult::with_all_items(tools::visible(
-            &self.state.enabled(),
+            &self.state.switches(),
         )))
     }
 
@@ -228,7 +232,7 @@ impl ServerHandler for Handler {
         _context: RequestContext<RoleServer>,
     ) -> Result<rmcp::model::CallToolResponse, ErrorData> {
         let tool = request.name.as_ref();
-        if !tools::ALL.contains(&tool) {
+        if tools::switch_of(tool).is_none() {
             return Err(ErrorData::invalid_params(
                 format!("unknown tool: {tool}"),
                 None,
@@ -242,21 +246,89 @@ impl ServerHandler for Handler {
     }
 }
 
+fn switched_off(tool: &str, switch: &str) -> String {
+    json!({
+        "error": format!(
+            "tool {tool} is switched off in the Sunbird plugin settings (switch: {switch})"
+        ),
+    })
+    .to_string()
+}
+
 async fn run_tool(state: &Bridge, tool: &str, args: Map<String, Value>) -> Result<String, String> {
+    let switch = tools::switch_of(tool).ok_or_else(|| format!("unknown tool: {tool}"))?;
+    // The plugin refuses too; this keeps the answer honest when the tool list is stale.
+    if !state.switches().contains(switch) {
+        return Err(switched_off(tool, switch));
+    }
     match tools::build_op(tool, &args)? {
         OpSpec::Ui => {
             let entry = ui::entry(&state.config_dir, tool)?;
-            let value = state.chain.call(tool, &entry.op, entry.args).await?;
+            let value = state
+                .chain
+                .call(tool, switch, &entry.op, entry.args)
+                .await?;
             Ok(render(value))
         }
-        OpSpec::Chain { op, args } => {
-            let value = state.chain.call(tool, op, args).await?;
+        OpSpec::Chain { op, args: op_args } => {
+            let value = state.chain.call(tool, switch, op, op_args).await?;
             if op == "http" {
-                http_result(value)
+                http_answer(state, tool, switch, &args, value).await
             } else {
                 Ok(render(value))
             }
         }
+    }
+}
+
+async fn http_answer(
+    state: &Bridge,
+    tool: &str,
+    switch: &str,
+    args: &Map<String, Value>,
+    value: Value,
+) -> Result<String, String> {
+    let status = value.get("status").and_then(Value::as_u64).unwrap_or(0);
+    let body = project::body(&value);
+    if !(200..300).contains(&status) {
+        return Err(project::error(status, &body).to_string());
+    }
+    let member = if tool == "discord_get_user" {
+        member(state, tool, switch, args).await
+    } else {
+        Value::Null
+    };
+    Ok(detail(tool, args, &body, member).to_string())
+}
+
+/// ADR 0008: the member object only when `guild_id` was given, and a failure is `null`.
+async fn member(state: &Bridge, tool: &str, switch: &str, args: &Map<String, Value>) -> Value {
+    let (Some(guild_id), Some(user_id)) = (
+        args.get("guild_id").and_then(Value::as_str),
+        args.get("user_id").and_then(Value::as_str),
+    ) else {
+        return Value::Null;
+    };
+    let op = json!({"method": "GET", "path": tools::member_path(guild_id, user_id)});
+    match state.chain.call(tool, switch, "http", op).await {
+        Ok(value)
+            if value
+                .get("status")
+                .and_then(Value::as_u64)
+                .is_some_and(|s| (200..300).contains(&s)) =>
+        {
+            project::body(&value)
+        }
+        _ => Value::Null,
+    }
+}
+
+fn detail(tool: &str, args: &Map<String, Value>, body: &Value, member: Value) -> Value {
+    let answer = project::answer(tool, args, body);
+    if tool == "discord_get_user" {
+        json!({"user": answer, "member": member})
+    } else {
+        answer
     }
 }
 
@@ -267,62 +339,58 @@ fn render(value: Value) -> String {
     }
 }
 
-/// Pass Discord's body through; on non-2xx make the body the error the model reads.
-fn http_result(value: Value) -> Result<String, String> {
-    let status = value.get("status").and_then(Value::as_u64).unwrap_or(0);
-    let body = match value.get("body") {
-        Some(Value::String(text)) => text.clone(),
-        Some(other) => other.to_string(),
-        None => String::new(),
-    };
-    if (200..300).contains(&status) {
-        Ok(if body.is_empty() {
-            format!("HTTP {status}")
-        } else {
-            body
-        })
-    } else if body.is_empty() {
-        Err(format!("Discord returned HTTP {status}"))
-    } else {
-        Err(body)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
 
+    fn args(value: Value) -> Map<String, Value> {
+        value.as_object().unwrap().clone()
+    }
+
     #[test]
-    fn a_2xx_body_is_passed_through() {
+    fn a_switched_off_tool_says_which_switch() {
         assert_eq!(
-            http_result(json!({"status": 200, "body": "{\"ok\":true}"})),
-            Ok("{\"ok\":true}".into())
+            switched_off("discord_send_message", "send"),
+            r#"{"error":"tool discord_send_message is switched off in the Sunbird plugin settings (switch: send)"}"#
         );
     }
 
     #[test]
-    fn an_empty_2xx_still_names_the_status() {
-        assert_eq!(
-            http_result(json!({"status": 204, "body": ""})),
-            Ok("HTTP 204".into())
+    fn get_user_wraps_the_user_and_keeps_the_member_null_without_one() {
+        let user = json!({"id": "7", "username": "tester", "collectibles": {"nameplate": {}}});
+        let answer = detail(
+            "discord_get_user",
+            &args(json!({"user_id": "7"})),
+            &user,
+            Value::Null,
         );
+        assert_eq!(answer, json!({"user": user, "member": null}));
     }
 
     #[test]
-    fn a_429_body_is_the_error_the_model_reads() {
-        let body = r#"{"message":"You are being rate limited.","retry_after":2.5,"global":false}"#;
-        assert_eq!(
-            http_result(json!({"status": 429, "body": body})),
-            Err(body.into())
+    fn a_forbidden_member_leaves_the_user_answer_intact() {
+        let user = json!({"id": "7"});
+        let answer = detail(
+            "discord_get_user",
+            &args(json!({"user_id": "7", "guild_id": "g1"})),
+            &user,
+            Value::Null,
         );
+        assert_eq!(answer, json!({"user": {"id": "7"}, "member": null}));
     }
 
     #[test]
-    fn an_empty_error_still_names_the_status() {
+    fn detail_guilds_and_channels_are_not_wrapped() {
+        let guild = json!({"id": "g1", "approximate_member_count": 90});
         assert_eq!(
-            http_result(json!({"status": 500})),
-            Err("Discord returned HTTP 500".into())
+            detail(
+                "discord_get_guild",
+                &args(json!({"guild_id": "g1"})),
+                &guild,
+                Value::Null
+            ),
+            guild
         );
     }
 }
