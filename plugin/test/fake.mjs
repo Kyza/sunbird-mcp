@@ -29,14 +29,14 @@ export function makeBridge({ pluginSecret = "s3cret", bridgeSecret = "s3cret", d
     switches: [], // one body per POST /switches
     results: [], // one body per POST /result
     http: [], // one entry per phoenix.discord.request
-    logs: { warn: [], error: [] },
+    logs: { info: [], warn: [], error: [] },
     nextCount: 0,
     fail: 0, // answer the next N /next calls with 500
     unload: null,
   };
 
   b.phoenix = {
-    log: { debug() {}, info() {}, warn: (...a) => b.logs.warn.push(a.join(" ")), error: (...a) => b.logs.error.push(a.join(" ")) },
+    log: { debug() {}, info: (...a) => b.logs.info.push(a.join(" ")), warn: (...a) => b.logs.warn.push(a.join(" ")), error: (...a) => b.logs.error.push(a.join(" ")) },
     settings: {
       define(spec) {
         b.schema = spec;

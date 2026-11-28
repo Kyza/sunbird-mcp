@@ -14,6 +14,30 @@ let failures = 0; // consecutive failures, cleared by any answer
 
 const errText = (err: unknown) => String((err as Error)?.message || err);
 
+// One bounded line per direction, so the plugin's own log shows every Op and answer without dumping a
+// message body or a whole Discord object into the ring.
+const brief = (value: unknown, limit = 240): string => {
+  let text: string;
+  if (typeof value === "string") {
+    text = value; // an error message or a body, not a JSON fragment to be quoted
+  } else {
+    try {
+      text = JSON.stringify(value) ?? String(value);
+    } catch {
+      text = String(value);
+    }
+  }
+  return text.length > limit ? `${text.slice(0, limit)}…` : text;
+};
+
+const size = (value: unknown): number => {
+  try {
+    return JSON.stringify(value)?.length ?? 0;
+  } catch {
+    return 0;
+  }
+};
+
 // Advisory only: the same set rides on every /next, so a failed report is not a chain failure.
 export async function report(): Promise<void> {
   const secret = secretValue();
@@ -51,6 +75,7 @@ function send(body: Reply): Promise<Phoenix.FetchResponse> {
 async function handle(cmd: Op): Promise<void> {
   const { id, tool, switch: sw, op } = cmd;
   const args = cmd.args ?? {};
+  phoenix.log.info(`sunbird-mcp: op ${tool} (${sw}) ${op} ${brief(args)}`);
   // deny by default: an unknown or missing switch reads as undefined here, never true
   const reply: Reply =
     settings[sw as string] === true
@@ -59,6 +84,8 @@ async function handle(cmd: Op): Promise<void> {
           (err) => ({ id, ok: false, error: errText(err) }),
         )
       : { id, ok: false, error: `tool ${tool} is switched off in the Sunbird plugin settings (switch: ${sw})` };
+  if (reply.ok) phoenix.log.info(`sunbird-mcp: ok ${tool} ${size(reply.value)} B`);
+  else phoenix.log.warn(`sunbird-mcp: err ${tool}: ${brief(reply.error, 200)}`);
   await send(reply); // throws only when the bridge is gone; the loop counts that
 }
 
@@ -115,6 +142,7 @@ async function loop(): Promise<void> {
 // Arms (or re-arms) the chain: the Reconnect button and plugin load.
 export function start(): void {
   failures = 0;
+  phoenix.log.info(`sunbird-mcp: chain armed (switches: ${enabledSwitches().join(",") || "none"})`);
   loop().catch((err) => phoenix.log.error(`sunbird-mcp: chain failed: ${errText(err)}`));
 }
 

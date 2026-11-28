@@ -121,6 +121,21 @@ No header is needed — `/mcp` is loopback and unauthenticated. Leave protocol e
 (`legacy`): the bridge runs a session-based Streamable HTTP server. The Inspector only ever sees the
 Tools whose switches are on.
 
+## Logs
+
+The plugin writes one bounded line per direction into Sunbird's own log, prefixed with the plugin name:
+
+```
+[sunbird-mcp] sunbird-mcp: chain armed (switches: read_messages,read_users,send)
+[sunbird-mcp] sunbird-mcp: op discord_get_user (read_users) http {"method":"GET","path":"/users/…"}
+[sunbird-mcp] sunbird-mcp: ok discord_get_user 650 B
+[sunbird-mcp] sunbird-mcp: err discord_send_message: tool discord_send_message is switched off … (switch: send)
+```
+
+Args are cut at 240 characters, answers show as a byte count, a refused Op warns, and an empty poll (204)
+logs nothing. Read them in Settings → Sunbird, or `GET /logs` while DevTools is open; `GET /events` on
+the bridge side shows the chain's own traffic. The secret never appears in a log line.
+
 ## Development
 
 ```bash

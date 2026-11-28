@@ -6,7 +6,7 @@ import { lastResult, load, makeBridge, nextHeld, op, reply, settle, source } fro
 test("the artifact is one file: manifest banner, no timers, loadable through the phoenix parameter", async () => {
   assert.match(
     source,
-    /^\/\/ @description .+\n\/\/ @version 0\.2\.0\n\/\/ @author .+\n\/\/ @permissions http discord hooks\n/,
+    /^\/\/ @description .+\n\/\/ @version 0\.2\.1\n\/\/ @author .+\n\/\/ @permissions http discord hooks\n/,
   );
   assert.doesNotMatch(source, /setTimeout|setInterval|requestAnimationFrame/);
   assert.doesNotMatch(source, /\brequire\(|globalThis\.phoenix|from "phoenix"/);
@@ -257,3 +257,32 @@ test("ui.tree walks from the root, bounded by depth, keeping only the protocol f
   assert.deepEqual(lastResult(b).value.map((node) => node.id), [1, 2, 3, 4]);
   b.unload();
 });
+
+test("every Op and its answer land in the plugin log, and 204 stays silent", async () => {
+  const b = makeBridge();
+  load(b);
+  await settle();
+  assert.match(b.logs.info.join("\n"), /chain armed \(switches: [^)]*\)/);
+
+  b.values.read_messages = true;
+  nextHeld(b).resolve(op("c7", "discord_get_messages", "read_messages", "http", { method: "GET", path: "/channels/1/messages?limit=5" }));
+  await settle();
+
+  const info = b.logs.info.join("\n");
+  assert.match(info, /op discord_get_messages \(read_messages\) http \{"method":"GET","path":"\/channels\/1\/messages\?limit=5"\}/);
+  assert.match(info, /ok discord_get_messages \d+ B/);
+
+  // a refused Op is a warn, naming the switch, and still re-arms
+  nextHeld(b).resolve(op("c8", "discord_send_message", "send", "http", { method: "POST", path: "/channels/1/messages" }));
+  await settle();
+  assert.match(b.logs.warn.join("\n"), /err discord_send_message: tool discord_send_message is switched off .*\(switch: send\)/);
+
+  // 204 re-arms without a line
+  const before = b.logs.info.length;
+  nextHeld(b).resolve(reply(204));
+  await settle();
+  assert.equal(b.logs.info.length, before, "an empty poll is not an event");
+  nextHeld(b);
+  b.unload();
+});
+

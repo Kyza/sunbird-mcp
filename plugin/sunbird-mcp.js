@@ -1,5 +1,5 @@
 // @description Control Discord from a local MCP bridge
-// @version 0.2.0
+// @version 0.2.1
 // @author tester
 // @permissions http discord hooks
 "use strict";
@@ -102,6 +102,26 @@
   var busy = false;
   var failures = 0;
   var errText = (err) => String(err?.message || err);
+  var brief = (value, limit = 240) => {
+    let text;
+    if (typeof value === "string") {
+      text = value;
+    } else {
+      try {
+        text = JSON.stringify(value) ?? String(value);
+      } catch {
+        text = String(value);
+      }
+    }
+    return text.length > limit ? `${text.slice(0, limit)}\u2026` : text;
+  };
+  var size = (value) => {
+    try {
+      return JSON.stringify(value)?.length ?? 0;
+    } catch {
+      return 0;
+    }
+  };
   async function report() {
     const secret = secretValue();
     if (!secret) return;
@@ -134,10 +154,13 @@
   async function handle(cmd) {
     const { id, tool, switch: sw, op } = cmd;
     const args = cmd.args ?? {};
+    phoenix.log.info(`sunbird-mcp: op ${tool} (${sw}) ${op} ${brief(args)}`);
     const reply = settings[sw] === true ? await run(op, args).then(
       (value) => ({ id, ok: true, value }),
       (err) => ({ id, ok: false, error: errText(err) })
     ) : { id, ok: false, error: `tool ${tool} is switched off in the Sunbird plugin settings (switch: ${sw})` };
+    if (reply.ok) phoenix.log.info(`sunbird-mcp: ok ${tool} ${size(reply.value)} B`);
+    else phoenix.log.warn(`sunbird-mcp: err ${tool}: ${brief(reply.error, 200)}`);
     await send(reply);
   }
   async function loop() {
@@ -191,6 +214,7 @@
   }
   function start() {
     failures = 0;
+    phoenix.log.info(`sunbird-mcp: chain armed (switches: ${enabledSwitches().join(",") || "none"})`);
     loop().catch((err) => phoenix.log.error(`sunbird-mcp: chain failed: ${errText(err)}`));
   }
   phoenix.onUnload(() => {
