@@ -45,8 +45,12 @@ The exact set of fields a Tool may emit, held in the bridge. Anything outside it
 _Avoid_: filter, projection, mask
 
 **Switch**:
-One on/off setting in the Plugin's own settings, off by default, covering every Tool of one data type or one kind of change (see the map in `PROTOCOL.md`). The Plugin refuses an Op whose switch is off, whoever asked.
+One on/off setting in the Plugin's own settings, kept in the Policy, off by default, covering every Tool of one data type or one kind of change (see the map in `PROTOCOL.md`). The Plugin refuses an Op whose switch is off, whoever asked.
 _Avoid_: permission, flag, scope, tool switch
+
+**Policy**:
+The AEAD-encrypted blob in the Plugin's storage that holds every Switch and the Bridge secret. Only the settings Password opens it; while it is locked nothing is enabled and the Chain does not run.
+_Avoid_: config, settings file, vault
 
 **Eval**:
 The Op that runs arbitrary JavaScript inside the Plugin, with full `phoenix` access and the user's session. While its switch is on it bypasses every other Switch.

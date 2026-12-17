@@ -1,14 +1,16 @@
 // The chain: next -> exec -> result -> next, held open by the /next request. No timers exist in the
 // host, so a dead chain stays dead until someone presses Reconnect.
 import { run } from "./ops";
-import { enabledSwitches, secretValue, settings } from "./settings";
+import { bridgeSecret, isUnlocked, switchEnabled } from "./policy";
+import { enabledSwitches } from "./settings";
 
 const BRIDGE = "http://127.0.0.1:8787";
 
 type Op = { id?: string; tool?: string; switch?: string; op?: string; args?: any };
 type Reply = { id?: string; ok: boolean; value?: unknown; error?: string };
 
-let stopped = false; // set by onUnload: an in-flight /next must not re-arm after it
+let unloaded = false; // set by onUnload: nothing may arm again after it
+let stopped = false; // set by onUnload and Lock: an in-flight /next must not re-arm after it
 let busy = false; // one chain at a time
 let failures = 0; // consecutive failures, cleared by any answer
 
@@ -39,14 +41,17 @@ const size = (value: unknown): number => {
 };
 
 // Advisory only: the same set rides on every /next, so a failed report is not a chain failure.
-export async function report(): Promise<void> {
-  const secret = secretValue();
+// Lock passes the outgoing secret explicitly, since the policy is already gone by then.
+export async function report(
+  switches: string[] = enabledSwitches(),
+  secret: string = bridgeSecret(),
+): Promise<void> {
   if (!secret) return;
   try {
     await phoenix.fetch(`${BRIDGE}/switches`, {
       method: "POST",
       headers: { "X-Bridge-Secret": secret },
-      body: { switches: enabledSwitches() },
+      body: { switches },
     });
   } catch (err) {
     phoenix.log.warn(`sunbird-mcp: could not report switches: ${errText(err)}`);
@@ -67,7 +72,7 @@ function fail(reason: string): boolean {
 function send(body: Reply): Promise<Phoenix.FetchResponse> {
   return phoenix.fetch(`${BRIDGE}/result`, {
     method: "POST",
-    headers: { "X-Bridge-Secret": secretValue() },
+    headers: { "X-Bridge-Secret": bridgeSecret() },
     body,
   });
 }
@@ -76,10 +81,9 @@ async function handle(cmd: Op): Promise<void> {
   const { id, tool, switch: sw, op } = cmd;
   const args = cmd.args ?? {};
   phoenix.log.info(`sunbird-mcp: op ${tool} (${sw}) ${op} ${brief(args)}`);
-  // deny by default: an unknown or missing switch reads as undefined here, never true
-  const reply: Reply =
-    settings[sw as string] === true
-      ? await run(op as string, args).then(
+  // deny by default: a locked policy, an unknown switch or a missing one reads as no
+  const reply: Reply = switchEnabled(sw)
+    ? await run(op as string, args).then(
           (value) => ({ id, ok: true, value }),
           (err) => ({ id, ok: false, error: errText(err) }),
         )
@@ -95,7 +99,7 @@ async function loop(): Promise<void> {
   try {
     await report();
     while (!stopped) {
-      const secret = secretValue();
+      const secret = bridgeSecret();
       if (!secret) {
         if (fail("no bridge secret set; paste it in the plugin settings")) return;
         continue;
@@ -139,13 +143,29 @@ async function loop(): Promise<void> {
   }
 }
 
-// Arms (or re-arms) the chain: the Reconnect button and plugin load.
+// Arms (or re-arms) the chain: Unlock, the Reconnect button and plugin load.
 export function start(): void {
+  if (unloaded) return;
+  if (!bridgeSecret()) {
+    phoenix.log.info(
+      isUnlocked()
+        ? "sunbird-mcp: no bridge secret set; paste it in the plugin settings"
+        : "sunbird-mcp: locked; enter the password and press Unlock",
+    );
+    return;
+  }
+  stopped = false;
   failures = 0;
   phoenix.log.info(`sunbird-mcp: chain armed (switches: ${enabledSwitches().join(",") || "none"})`);
   loop().catch((err) => phoenix.log.error(`sunbird-mcp: chain failed: ${errText(err)}`));
 }
 
+// Lock: the in-flight /next finishes its wait, then the loop sees `stopped` and exits.
+export function stop(): void {
+  stopped = true;
+}
+
 phoenix.onUnload(() => {
+  unloaded = true;
   stopped = true;
 });
