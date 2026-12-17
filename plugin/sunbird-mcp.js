@@ -1657,6 +1657,18 @@
     key = null;
     policy = null;
   }
+  function changePassword(password) {
+    if (policy === null || key === null) return "locked";
+    if (!password) return "empty-password";
+    const nextSalt = toHex(randomBytes2(SALT_LENGTH));
+    const nextKey = pbkdf2Sha256(utf8Encode(password), fromHex(nextSalt), iterations);
+    key.fill(0);
+    key = nextKey;
+    salt = nextSalt;
+    counter = 0;
+    save();
+    return null;
+  }
   function resetPolicy() {
     lock();
     phoenix.storage.delete(STORAGE_KEY);
@@ -1694,11 +1706,28 @@
     switches: Object.fromEntries(KEYS.map((key2) => [key2, settings[key2] === true])),
     secret: String(settings.secret ?? "").trim()
   });
+  function rowDiffs() {
+    const rows = rowPolicy();
+    const diffs = [];
+    for (const key2 of KEYS) {
+      const row = rows.switches[key2] ? "on" : "off";
+      const sealed = switchEnabled(key2) ? "on" : "off";
+      if (row !== sealed) diffs.push(`${key2} ${sealed}->${row}`);
+    }
+    if (rows.secret !== bridgeSecret()) diffs.push("secret differs");
+    return diffs;
+  }
   function pressUnlock() {
     const failure = unlock(passwordValue(), rowPolicy());
     if (failure !== null) {
       phoenix.log.warn(`sunbird-mcp: unlock refused (${failure})`);
       return;
+    }
+    const diffs = rowDiffs();
+    if (diffs.length > 0) {
+      phoenix.log.warn(
+        `sunbird-mcp: policy differs from the settings rows (policy->row): ${diffs.join(", ")}`
+      );
     }
     phoenix.log.info(`sunbird-mcp: unlocked (switches: ${enabledSwitches().join(",") || "none"})`);
     report();
@@ -1719,6 +1748,15 @@
       "sunbird-mcp: policy reset; the settings rows will be sealed anew on the next Unlock"
     );
     if (secret) void report([], secret);
+  }
+  function pressChangePassword() {
+    const failure = changePassword(String(settings.new_password ?? ""));
+    if (failure !== null) {
+      const why = failure === "locked" ? "the policy is locked; enter the password and press Unlock" : "the new password is empty";
+      phoenix.log.warn(`sunbird-mcp: password change refused (${why})`);
+      return;
+    }
+    phoenix.log.info("sunbird-mcp: password changed; the policy was re-sealed under a fresh salt");
   }
   var refuseLocked = () => {
     if (!hasPolicy()) return;
@@ -1741,6 +1779,17 @@
       title: "Lock",
       description: "Forget the policy and stop the chain",
       onPress: pressLock
+    },
+    new_password: {
+      type: "secret",
+      title: "New Password",
+      description: "The password Change Password re-seals the policy under; it replaces the old one"
+    },
+    change_password: {
+      type: "button",
+      title: "Change Password",
+      description: "Re-key the unlocked policy under New Password and a fresh salt",
+      onPress: pressChangePassword
     },
     reset: {
       type: "button",

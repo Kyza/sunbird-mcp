@@ -169,6 +169,22 @@ export function lock(): void {
   policy = null;
 }
 
+export type ChangeFailure = "locked" | "empty-password";
+
+// Re-keys the unlocked policy under the new password and a fresh salt, then re-seals it.
+export function changePassword(password: string): ChangeFailure | null {
+  if (policy === null || key === null) return "locked";
+  if (!password) return "empty-password";
+  const nextSalt = toHex(randomBytes(SALT_LENGTH));
+  const nextKey = pbkdf2Sha256(utf8Encode(password), fromHex(nextSalt), iterations);
+  key.fill(0);
+  key = nextKey;
+  salt = nextSalt;
+  counter = 0;
+  save();
+  return null;
+}
+
 // Wipes the sealed policy; the next Unlock seals the settings rows again from scratch.
 export function resetPolicy(): void {
   lock();
