@@ -137,19 +137,29 @@ export function unlock(password: string, seed: Policy): UnlockFailure | null {
   } catch {
     return "damaged-policy";
   }
-  if (opened === null) return "wrong-password";
+  if (opened === null) {
+    nextKey.fill(0);
+    return "wrong-password";
+  }
   let next: Policy;
   try {
     next = parsePolicy(opened);
   } catch {
+    nextKey.fill(0);
     return "damaged-policy";
   }
   if (key !== null) key.fill(0);
-  key = nextKey;
-  policy = next;
-  salt = saved.salt;
+  nextKey.fill(0);
+  // Re-key on every successful unlock: a restored old envelope would otherwise bring back an
+  // already-used counter under the same key, and the next save would reuse a nonce.
+  const nextSalt = toHex(randomBytes(SALT_LENGTH));
+  const freshKey = pbkdf2Sha256(utf8Encode(password), fromHex(nextSalt), saved.iterations);
+  salt = nextSalt;
   iterations = saved.iterations;
-  counter = saved.counter;
+  counter = 0;
+  key = freshKey;
+  policy = next;
+  save();
   return null;
 }
 
@@ -157,6 +167,12 @@ export function lock(): void {
   if (key !== null) key.fill(0);
   key = null;
   policy = null;
+}
+
+// Wipes the sealed policy; the next Unlock seals the settings rows again from scratch.
+export function resetPolicy(): void {
+  lock();
+  phoenix.storage.delete(STORAGE_KEY);
 }
 
 // Both return false while locked: the caller refuses the change instead of caching it.

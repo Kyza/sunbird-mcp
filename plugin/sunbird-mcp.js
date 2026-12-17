@@ -1607,9 +1607,9 @@
       salt = toHex(randomBytes2(SALT_LENGTH));
       iterations = ITERATIONS;
       counter = 0;
-      const freshKey = pbkdf2Sha256(utf8Encode(password), fromHex(salt), iterations);
+      const freshKey2 = pbkdf2Sha256(utf8Encode(password), fromHex(salt), iterations);
       if (key !== null) key.fill(0);
-      key = freshKey;
+      key = freshKey2;
       policy = { switches: { ...seed.switches }, secret: seed.secret };
       save();
       return null;
@@ -1629,19 +1629,27 @@
     } catch {
       return "damaged-policy";
     }
-    if (opened === null) return "wrong-password";
+    if (opened === null) {
+      nextKey.fill(0);
+      return "wrong-password";
+    }
     let next;
     try {
       next = parsePolicy(opened);
     } catch {
+      nextKey.fill(0);
       return "damaged-policy";
     }
     if (key !== null) key.fill(0);
-    key = nextKey;
-    policy = next;
-    salt = saved.salt;
+    nextKey.fill(0);
+    const nextSalt = toHex(randomBytes2(SALT_LENGTH));
+    const freshKey = pbkdf2Sha256(utf8Encode(password), fromHex(nextSalt), saved.iterations);
+    salt = nextSalt;
     iterations = saved.iterations;
-    counter = saved.counter;
+    counter = 0;
+    key = freshKey;
+    policy = next;
+    save();
     return null;
   }
   function lock() {

@@ -439,6 +439,28 @@ test("every save moves the nonce counter, so a key never repeats a nonce", async
   b.unload();
 });
 
+test("unlocking a rolled-back envelope re-keys, so no key ever repeats a nonce", async () => {
+  const b = await ready();
+  setSetting(b, "send", true);
+  await settle();
+  // What an attacker with the old file can restore later: an envelope whose counter was used.
+  const rolledBack = JSON.parse(JSON.stringify(b.storage.data.policy));
+  setSetting(b, "react", true);
+  await settle();
+  assert.notEqual(b.storage.data.policy.counter, rolledBack.counter);
+
+  b.schema.lock.onPress();
+  await settle();
+  b.storage.data.policy = rolledBack;
+  unlock(b, "pw");
+  await settle();
+
+  const after = b.storage.data.policy;
+  assert.notEqual(after.salt, rolledBack.salt, "a fresh salt on unlock means a fresh key");
+  assert.equal(after.counter, 1, "the counter restarts under the new key");
+  b.unload();
+});
+
 test("a policy sealed outside the plugin unlocks it", async () => {
   const b = makeBridge({ bridgeSecret: "from-node" });
   const salt = randomBytes(16).toString("hex");
