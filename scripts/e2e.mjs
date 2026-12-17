@@ -182,7 +182,7 @@ const checks = {
   deleteHidden: !names.includes("discord_delete_message"),
   getMessagesNamed: names.includes("discord_get_messages"),
   convEnvelope: Array.isArray(conversations.json?.rows) && conversations.json.more === null,
-  convRowWhitelist: keys(row0) === '["id","name","recipients","type"]',
+  convRowWhitelist: keys(row0) === '["id","last_message_id","name","recipients","type"]',
   convKindIsWord: row0.type === "dm",
   convNoJunk: !conversations.text.includes("collectibles"),
   msgWhitelist: keys(msg0) === '["attachments","author","content","edited_timestamp","id","reactions","reply_to","timestamp"]',
