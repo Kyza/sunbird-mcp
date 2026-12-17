@@ -95,7 +95,7 @@ mcp() {
 
 LIST=$(mcp '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' | json_of)
 COUNT=$(printf '%s' "$LIST" | python3 -c 'import json,sys; print(len(json.load(sys.stdin)["result"]["tools"]))')
-[ "$COUNT" = 19 ] || { echo "FAIL: tools/list returned $COUNT"; exit 1; }
+[ "$COUNT" = 18 ] || { echo "FAIL: tools/list returned $COUNT"; exit 1; }
 echo "tools/list: $COUNT"
 
 CALL=$(mcp '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"discord_get_messages","arguments":{"channel_id":"123"}}}' | json_of)
