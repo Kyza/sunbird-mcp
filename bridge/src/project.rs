@@ -1,5 +1,5 @@
 //! Plural Tools answer whitelisted Rows in an envelope; writes answer one small object.
-//! Detail Tools skip this module — PROTOCOL has them answer the entity whole (ADR 0008).
+//! Detail Tools skip this module — PROTOCOL has them answer the entity whole.
 
 use serde_json::{json, Map, Value};
 
@@ -283,7 +283,7 @@ mod tests {
         value.as_object().unwrap().clone()
     }
 
-    /// The fields ADR 0005 named as bloat, plus the newest additions.
+    /// The fields the whitelist exists to keep out, plus the newest additions.
     const NOISE: [&str; 6] = [
         "collectibles",
         "nameplate",

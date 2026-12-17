@@ -301,7 +301,7 @@ async fn http_answer(
     Ok(detail(tool, args, &body, member).to_string())
 }
 
-/// ADR 0008: the member object only when `guild_id` was given, and a failure is `null`.
+/// The member object only when `guild_id` was given, and a failure is `null`.
 async fn member(state: &Bridge, tool: &str, switch: &str, args: &Map<String, Value>) -> Value {
     let (Some(guild_id), Some(user_id)) = (
         args.get("guild_id").and_then(Value::as_str),

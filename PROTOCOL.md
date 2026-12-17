@@ -36,7 +36,7 @@ bridge restart.
 
 The plugin refuses any Op whose `switch` is off, with
 `{"error": "tool <name> is switched off in the Sunbird plugin settings (switch: <switch>)"}`. The
-Tool→switch map is the bridge's (ADR 0007); the plugin only reads `settings[<switch>]`. The `eval` Op
+The Tool→switch map is the bridge's; the plugin only reads `settings[<switch>]`. The `eval` Op
 carries the `eval` switch; while that one is on, every other switch is moot.
 
 ## Tools

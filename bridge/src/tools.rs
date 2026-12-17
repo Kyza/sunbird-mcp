@@ -3,7 +3,7 @@ use std::{collections::BTreeSet, sync::Arc};
 use rmcp::model::{JsonObject, Tool, ToolAnnotations};
 use serde_json::{json, Value};
 
-/// The Tool→switch map (ADR 0007). One entry per Tool; the plugin gates on the name it receives.
+/// The Tool→switch map. One entry per Tool; the plugin gates on the name it receives.
 pub const MAP: [(&str, &str); 18] = [
     ("discord_get_conversations", "read_channels"),
     ("discord_get_guilds", "read_guilds"),

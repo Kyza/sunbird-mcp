@@ -8,7 +8,7 @@ Discord call goes through the client's own session.
 Hermes ──MCP (127.0.0.1:8787/mcp)──▶ sunbird-mcp bridge ──HTTP + secret──▶ Sunbird plugin ──▶ Discord
 ```
 
-Why the split, and why the plugin cannot be the MCP server itself: [docs/adr/0001](docs/adr/0001-bridge-serves-mcp-plugin-holds-the-chain.md).
+Why the split: a Sunbird plugin has no socket API, no timers, and nothing can dial into it, so it cannot host an MCP server. The bridge is the server; the plugin holds the connection open from its side, one request at a time.
 
 ## Read first
 
@@ -73,8 +73,7 @@ Start a new session (or `/reload-mcp`) after flipping a switch, so the tool list
 Every switch is off until you turn it on. Plural tools answer compact JSON with a field whitelist; detail
 tools answer the entity whole — see `PROTOCOL.md`.
 
-No file uploads: the plugin's request body is JSON or text only
-([docs/adr/0004](docs/adr/0004-no-file-uploads.md)).
+No file uploads: the plugin's request body is JSON or text only.
 
 ## Setting things without the client UI
 
