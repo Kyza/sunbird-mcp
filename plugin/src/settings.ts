@@ -1,5 +1,15 @@
 import { report, start, stop } from "./chain";
-import { bridgeSecret, hasPolicy, lock, resetPolicy, setSecret, setSwitch, switchEnabled, unlock } from "./policy";
+import {
+  bridgeSecret,
+  changePassword,
+  hasPolicy,
+  lock,
+  resetPolicy,
+  setSecret,
+  setSwitch,
+  switchEnabled,
+  unlock,
+} from "./policy";
 
 // Switch key -> plain-English title. The Op names the switch it needs; the Tool list lives in the bridge.
 const SWITCHES = {
@@ -27,11 +37,31 @@ const rowPolicy = () => ({
   secret: String(settings.secret ?? "").trim(),
 });
 
+// The differences between the unlocked policy and the rows, in `policy->row` form, so a
+// rolled-back envelope shows up as `eval off->on`; the secret is only ever named, never shown.
+function rowDiffs(): string[] {
+  const rows = rowPolicy();
+  const diffs: string[] = [];
+  for (const key of KEYS) {
+    const row = rows.switches[key] ? "on" : "off";
+    const sealed = switchEnabled(key) ? "on" : "off";
+    if (row !== sealed) diffs.push(`${key} ${sealed}->${row}`);
+  }
+  if (rows.secret !== bridgeSecret()) diffs.push("secret differs");
+  return diffs;
+}
+
 function pressUnlock(): void {
   const failure = unlock(passwordValue(), rowPolicy());
   if (failure !== null) {
     phoenix.log.warn(`sunbird-mcp: unlock refused (${failure})`);
     return;
+  }
+  const diffs = rowDiffs();
+  if (diffs.length > 0) {
+    phoenix.log.warn(
+      `sunbird-mcp: policy differs from the settings rows (policy->row): ${diffs.join(", ")}`,
+    );
   }
   phoenix.log.info(`sunbird-mcp: unlocked (switches: ${enabledSwitches().join(",") || "none"})`);
   report();
@@ -60,6 +90,19 @@ function pressReset(): void {
   if (secret) void report([], secret);
 }
 
+function pressChangePassword(): void {
+  const failure = changePassword(String(settings.new_password ?? ""));
+  if (failure !== null) {
+    const why =
+      failure === "locked"
+        ? "the policy is locked; enter the password and press Unlock"
+        : "the new password is empty";
+    phoenix.log.warn(`sunbird-mcp: password change refused (${why})`);
+    return;
+  }
+  phoenix.log.info("sunbird-mcp: password changed; the policy was re-sealed under a fresh salt");
+}
+
 const refuseLocked = (): void => {
   // Nothing sealed yet: the rows are the seed the first Unlock seals, so a change is not lost.
   if (!hasPolicy()) return;
@@ -83,6 +126,17 @@ const spec: Record<string, Phoenix.SettingSpec> = {
     title: "Lock",
     description: "Forget the policy and stop the chain",
     onPress: pressLock,
+  },
+  new_password: {
+    type: "secret",
+    title: "New Password",
+    description: "The password Change Password re-seals the policy under; it replaces the old one",
+  },
+  change_password: {
+    type: "button",
+    title: "Change Password",
+    description: "Re-key the unlocked policy under New Password and a fresh salt",
+    onPress: pressChangePassword,
   },
   reset: {
     type: "button",

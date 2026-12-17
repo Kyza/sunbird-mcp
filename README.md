@@ -36,6 +36,11 @@ each session — it is not a service.
    authority: the bridge cannot use a tool whose switch is off, and hides it from `tools/list`.
 4. If the chain has already stopped (it gives up after three failures), press **Reconnect**.
 
+The policy's PBKDF2 count is 60,000 iterations: a compromise for QuickJS's slow pure-JS crypto, not
+a record. It rides in each sealed envelope (capped at 1,000,000), so it can be raised later without
+stranding old blobs. To change the password, unlock the policy, type the new one into **New Password**
+and press **Change Password**: it re-keys under a fresh salt and re-seals.
+
 Requirements: Discord running under Sunbird/Phoenix with the plugin enabled, and the bridge running.
 Nothing else — no bot token, no OAuth, no DevTools.
 
@@ -89,12 +94,15 @@ DevTools):
 ```bash
 ./scripts/plugin-setting.sh password <value>     # the policy password
 ./scripts/plugin-setting.sh --press unlock        # decrypt the policy with it
+./scripts/plugin-setting.sh new_password <value>  # the replacement password
+./scripts/plugin-setting.sh --press change_password  # re-key and re-seal under it
 ./scripts/plugin-setting.sh secret <value>        # the bridge secret (only while unlocked)
 ./scripts/plugin-setting.sh --on discord_react    # a tool switch on / --off
 ./scripts/plugin-setting.sh --press reconnect     # the Reconnect button
 ```
 
-While the policy is locked, switch and secret changes are refused; unlock it first.
+While the policy is locked, switch and secret changes and **Change Password** are refused; unlock it
+first.
 
 ## When it stops working
 

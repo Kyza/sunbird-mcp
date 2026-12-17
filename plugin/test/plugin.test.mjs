@@ -102,9 +102,12 @@ test("the settings are the ten capability switches off by default, plus the poli
   }
   assert.match(b.schema.eval.title, /^DANGER/);
   assert.equal(b.schema.password.type, "secret");
+  assert.equal(b.schema.new_password.type, "secret");
   assert.equal(b.schema.secret.type, "secret");
   assert.equal(b.schema.unlock.type, "button");
   assert.equal(b.schema.lock.type, "button");
+  assert.equal(b.schema.change_password.type, "button");
+  assert.equal(typeof b.schema.change_password.onPress, "function");
   assert.equal(b.schema.reset.type, "button");
   assert.match(b.schema.reset.title, /^Reset Policy/);
   assert.equal(typeof b.schema.reset.onPress, "function");
@@ -533,5 +536,79 @@ test("while locked an Op is refused, and no log line ever names the password or 
 
   const logged = [...b.logs.info, ...b.logs.warn, ...b.logs.error].join("\n");
   assert.doesNotMatch(logged, /s3cret-bridge|pw|another-password|hunter2/);
+  b.unload();
+});
+
+test("a rolled-back envelope warns at unlock with each difference, and never the secret", async () => {
+  const b = await ready();
+  assert.doesNotMatch(b.logs.warn.join("\n"), /policy differs/);
+
+  const before = JSON.parse(JSON.stringify(b.storage.data.policy));
+  setSetting(b, "eval", true);
+  setSetting(b, "secret", "newer-secret");
+  await settle();
+
+  b.schema.lock.onPress();
+  await settle();
+  b.storage.data.policy = before;
+  unlock(b);
+  await settle();
+
+  const warned = b.logs.warn.join("\n");
+  assert.match(warned, /policy differs from the settings rows \(policy->row\): eval off->on, secret differs/);
+  assert.doesNotMatch(warned, /s3cret|newer-secret/);
+  b.unload();
+});
+
+test("Change Password re-keys: the old password no longer unlocks, the new one does", async () => {
+  const b = await ready();
+  setSetting(b, "send", true);
+  await settle();
+  const held = nextHeld(b);
+  const oldSalt = b.storage.data.policy.salt;
+
+  b.schema.change_password.onPress(); // New Password is still empty
+  await settle();
+  assert.match(b.logs.warn.at(-1), /password change refused \(the new password is empty\)/);
+  assert.equal(b.storage.data.policy.salt, oldSalt);
+
+  setSetting(b, "new_password", "brand new");
+  b.schema.change_password.onPress();
+  await settle();
+  assert.match(b.logs.info.at(-1), /password changed/);
+  assert.notEqual(b.storage.data.policy.salt, oldSalt, "re-keyed under a fresh salt");
+  assert.equal(openOutside("brand new", b.storage.data.policy).switches.send, true);
+
+  b.schema.lock.onPress();
+  await settle();
+  held.resolve(reply(204));
+  await settle();
+
+  unlock(b, "pw");
+  await settle();
+  assert.match(b.logs.warn.at(-1), /unlock refused \(wrong-password\)/);
+  assert.equal(b.held.length, 0, "the old password arms nothing");
+
+  unlock(b, "brand new");
+  await settle();
+  assert.equal(new URL(nextHeld(b).url).searchParams.get("switches"), "send");
+  b.unload();
+});
+
+test("Change Password while locked is refused and leaves the sealed policy alone", async () => {
+  const b = await ready();
+  const held = nextHeld(b);
+  b.schema.lock.onPress();
+  await settle();
+  held.resolve(reply(204));
+  await settle();
+
+  const sealed = JSON.stringify(b.storage.data.policy);
+  setSetting(b, "new_password", "should-not-land");
+  b.schema.change_password.onPress();
+  await settle();
+
+  assert.equal(JSON.stringify(b.storage.data.policy), sealed);
+  assert.match(b.logs.warn.at(-1), /password change refused \(the policy is locked/);
   b.unload();
 });
