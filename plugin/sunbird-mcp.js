@@ -61,7 +61,7 @@
     throw new Error(`unknown op ${op}`);
   }
 
-  // ../../../plugin/node_modules/@noble/ciphers/utils.js
+  // node_modules/@noble/ciphers/utils.js
   function isBytes(a) {
     return a instanceof Uint8Array || ArrayBuffer.isView(a) && a.constructor.name === "Uint8Array" && "BYTES_PER_ELEMENT" in a && a.BYTES_PER_ELEMENT === 1;
   }
@@ -198,7 +198,7 @@
     return res;
   }
 
-  // ../../../plugin/node_modules/@noble/ciphers/_arx.js
+  // node_modules/@noble/ciphers/_arx.js
   function rotl(a, b) {
     return a << b | a >>> 32 - b;
   }
@@ -211,7 +211,7 @@
     return out;
   }
 
-  // ../../../plugin/node_modules/@noble/ciphers/_poly1305.js
+  // node_modules/@noble/ciphers/_poly1305.js
   var TWO_22 = 4194304;
   var INV_22 = 1 / 4194304;
   var INV_32 = 1 / 4294967296;
@@ -447,7 +447,7 @@
     }
   }
 
-  // ../../../plugin/node_modules/@noble/ciphers/chacha.js
+  // node_modules/@noble/ciphers/chacha.js
   function chachaCore(s, k, n, out, cnt, rounds = 20) {
     let y00 = s[0], y01 = s[1], y02 = s[2], y03 = s[3], y04 = k[0], y05 = k[1], y06 = k[2], y07 = k[3], y08 = k[4], y09 = k[5], y10 = k[6], y11 = k[7], y12 = cnt, y13 = n[0], y14 = n[1], y15 = n[2];
     let x00 = y00, x01 = y01, x02 = y02, x03 = y03, x04 = y04, x05 = y05, x06 = y06, x07 = y07, x08 = y08, x09 = y09, x10 = y10, x11 = y11, x12 = y12, x13 = y13, x14 = y14, x15 = y15;
@@ -738,7 +738,7 @@
     /* @__PURE__ */ makeAead(false)
   );
 
-  // ../../../plugin/node_modules/@noble/hashes/utils.js
+  // node_modules/@noble/hashes/utils.js
   function isBytes2(a) {
     return a instanceof Uint8Array || ArrayBuffer.isView(a) && a.constructor.name === "Uint8Array" && "BYTES_PER_ELEMENT" in a && a.BYTES_PER_ELEMENT === 1;
   }
@@ -922,7 +922,7 @@
     oid: Uint8Array.from([6, 9, 96, 134, 72, 1, 101, 3, 4, 2, suffix])
   });
 
-  // ../../../plugin/node_modules/@noble/hashes/hmac.js
+  // node_modules/@noble/hashes/hmac.js
   var _HMAC = class {
     oHash;
     iHash;
@@ -1019,7 +1019,7 @@
     return hmac_;
   })();
 
-  // ../../../plugin/node_modules/@noble/hashes/_u64.js
+  // node_modules/@noble/hashes/_u64.js
   var fromNumH = (n) => n / 2 ** 32 | 0;
   var fromNumL = (n) => n >>> 0;
   function setU64FromNum(view, byteOffset, n, isLE2) {
@@ -1029,7 +1029,7 @@
     view.setUint32(byteOffset + 4, isLE2 ? h : l, isLE2);
   }
 
-  // ../../../plugin/node_modules/@noble/hashes/_md.js
+  // node_modules/@noble/hashes/_md.js
   var HashMD = class {
     blockLen;
     outputLen;
@@ -1170,7 +1170,7 @@
     -1516613119
   );
 
-  // ../../../plugin/node_modules/@noble/hashes/sha2.js
+  // node_modules/@noble/hashes/sha2.js
   var SHA256_K = /* @__PURE__ */ _primeRoots(
     /* @__PURE__ */ new Int32Array(64),
     Math.cbrt,
