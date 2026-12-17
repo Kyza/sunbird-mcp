@@ -106,6 +106,7 @@ fn row(tool: &str, entity: &Value) -> Option<Value> {
             "type": if entity["type"].as_u64() == Some(1) { "dm" } else { "group" },
             "name": entity["name"],
             "recipients": users(entity.get("recipients")),
+            "last_message_id": entity["last_message_id"],
         })),
         "discord_get_guilds" => Some(json!({
             "id": entity["id"],
@@ -321,11 +322,12 @@ mod tests {
     }
 
     #[test]
-    fn conversations_keep_only_id_type_name_and_recipients() {
+    fn conversations_keep_only_id_type_name_recipients_and_last_message_id() {
         let channel = json!({
             "id": "c1", "type": 3, "name": "the boys", "guild_id": null,
             "permission_overwrites": [{"id": "1", "type": 0, "allow": "8"}],
-            "recipients": [realistic_user()], "analytics_id": "x", "flags": 0,
+            "recipients": [realistic_user()], "last_message_id": "9",
+            "analytics_id": "x", "flags": 0,
         });
         let group_answer = answer(
             "discord_get_conversations",
@@ -337,6 +339,7 @@ mod tests {
             json!({
                 "id": "c1", "type": "group", "name": "the boys",
                 "recipients": [{"id": "7", "username": "tester", "global_name": "Sunbird MCP"}],
+                "last_message_id": "9",
             })
         );
         assert!(leaked(&group_answer).is_empty(), "{group_answer}");

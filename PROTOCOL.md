@@ -80,7 +80,7 @@ the bridge fetches once and slices from `after`, so the whole list is one API ca
 
 | Tool | Row / object |
 |---|---|
-| `discord_get_conversations` | `{id, type, name, recipients}` — `type` is `dm` or `group`; `recipients[]` is `{id, username, global_name}` |
+| `discord_get_conversations` | `{id, type, name, recipients, last_message_id}` — `type` is `dm` or `group`; `recipients[]` is `{id, username, global_name}`; `last_message_id` is the newest message in the channel |
 | `discord_get_guilds` | `{id, name, owner}` |
 | `discord_get_channels` (guild_id) | `{id, name, type, parent}` — `type` is `text`, `voice`, `announcement`, `stage`, `forum` or `media`; categories omitted |
 | `discord_get_messages` (channel_id, limit, before) | `{id, author, content, timestamp, edited_timestamp, reply_to, attachments, reactions}` |
