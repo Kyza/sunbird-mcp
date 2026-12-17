@@ -35,7 +35,25 @@ export function makeBridge({ pluginSecret = "s3cret", bridgeSecret = "s3cret", d
     unload: null,
   };
 
+  const storage = {
+    data: {},
+    get(key) {
+      return storage.data[key];
+    },
+    set(key, value) {
+      storage.data[key] = value;
+    },
+    delete(key) {
+      delete storage.data[key];
+    },
+    keys() {
+      return Object.keys(storage.data);
+    },
+  };
+  b.storage = storage;
+
   b.phoenix = {
+    storage,
     log: { debug() {}, info: (...a) => b.logs.info.push(a.join(" ")), warn: (...a) => b.logs.warn.push(a.join(" ")), error: (...a) => b.logs.error.push(a.join(" ")) },
     settings: {
       define(spec) {
@@ -109,3 +127,14 @@ export function lastResult(b) {
 }
 
 export const op = (id, tool, sw, opName, args) => reply(200, { id, tool, switch: sw, op: opName, args });
+
+// The host applies a setting's new value before it calls onChange; do the same.
+export function setSetting(b, key, value) {
+  b.values[key] = value;
+  b.schema[key].onChange?.(value);
+}
+
+export function unlock(b, password = "pw") {
+  b.values.password = password;
+  b.schema.unlock.onPress();
+}

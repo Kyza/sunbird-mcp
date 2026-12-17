@@ -60,9 +60,25 @@ const fakeFetch = async (url, init = {}) => {
 
 // every switch on except `delete`, to prove the bridge hides what the plugin reports off
 const settings = { secret };
+const storage = {
+  data: {},
+  get(key) {
+    return storage.data[key];
+  },
+  set(key, value) {
+    storage.data[key] = value;
+  },
+  delete(key) {
+    delete storage.data[key];
+  },
+  keys() {
+    return Object.keys(storage.data);
+  },
+};
 let specTouched = null;
 const response = (body, status = 200) => ({ status, ok: status < 300, text: () => JSON.stringify(body), json: () => body });
 const phoenix = {
+  storage,
   settings: {
     define: (spec) => {
       specTouched = spec;
@@ -104,6 +120,9 @@ async function waitForBridge(ms = 15000) {
 
 await waitForBridge();
 new Function("phoenix", src)(phoenix);
+// The policy starts locked: enter a password and press Unlock the way a user does.
+settings.password = "e2e";
+specTouched?.unlock?.onPress();
 if (!(await waitForBridge(3000))) {
   specTouched?.reconnect?.onPress();
   if (!(await waitForBridge(3000))) throw new Error("chain did not arm after Reconnect");

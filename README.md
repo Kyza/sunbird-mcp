@@ -29,7 +29,9 @@ each session — it is not a service.
 
 1. Discord → User Settings → **Sunbird** → custom plugins → *Choose .js files* → `plugin/sunbird-mcp.js`
    (the built bundle — run `cd plugin && npm run build` first if it is stale).
-2. Paste the printed secret into **Bridge secret**.
+2. Paste the printed secret into **Bridge secret**, set a **Password**, then press **Unlock**. The
+   first Unlock seals every switch and the secret into one encrypted policy blob; from then on the
+   password is what opens it. While it is locked nothing is enabled and the chain does not run.
 3. Turn on the tools you want. **Every tool is off by default.** The plugin's settings page is the
    authority: the bridge cannot use a tool whose switch is off, and hides it from `tools/list`.
 4. If the chain has already stopped (it gives up after three failures), press **Reconnect**.
@@ -85,16 +87,22 @@ Set anything through the runtime instead, while the debug shell is up (Settings 
 DevTools):
 
 ```bash
-./scripts/plugin-setting.sh secret <value>        # the bridge secret
+./scripts/plugin-setting.sh password <value>     # the policy password
+./scripts/plugin-setting.sh --press unlock        # decrypt the policy with it
+./scripts/plugin-setting.sh secret <value>        # the bridge secret (only while unlocked)
 ./scripts/plugin-setting.sh --on discord_react    # a tool switch on / --off
 ./scripts/plugin-setting.sh --press reconnect     # the Reconnect button
 ```
+
+While the policy is locked, switch and secret changes are refused; unlock it first.
 
 ## When it stops working
 
 | Symptom | Cause |
 |---|---|
 | Tool call fails with "plugin not connected" | bridge not running, Discord not running, plugin disabled, or wrong secret |
+| Plugin log: "locked; enter the password" | the policy is locked; enter the password and press Unlock |
+| Plugin log: "unlock refused (wrong-password)" | password does not open this policy (or the blob was damaged); forgot it? press **Reset Policy (Forgets Password)** and set the switches again |
 | Plugin log: "rejected the secret (401)" | secret in the plugin ≠ `~/.config/sunbird-mcp/secret`; fix it, press Reconnect |
 | Plugin log: "chain stopped after 3 failures" | bridge was down when the chain re-armed; press Reconnect |
 | `no UI map entry …` | that client-side tool has not been mapped for your Discord build yet |
