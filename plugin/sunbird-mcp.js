@@ -61,7 +61,7 @@
     throw new Error(`unknown op ${op}`);
   }
 
-  // node_modules/@noble/ciphers/utils.js
+  // ../../../plugin/node_modules/@noble/ciphers/utils.js
   function isBytes(a) {
     return a instanceof Uint8Array || ArrayBuffer.isView(a) && a.constructor.name === "Uint8Array" && "BYTES_PER_ELEMENT" in a && a.BYTES_PER_ELEMENT === 1;
   }
@@ -198,7 +198,7 @@
     return res;
   }
 
-  // node_modules/@noble/ciphers/_arx.js
+  // ../../../plugin/node_modules/@noble/ciphers/_arx.js
   function rotl(a, b) {
     return a << b | a >>> 32 - b;
   }
@@ -211,7 +211,7 @@
     return out;
   }
 
-  // node_modules/@noble/ciphers/_poly1305.js
+  // ../../../plugin/node_modules/@noble/ciphers/_poly1305.js
   var TWO_22 = 4194304;
   var INV_22 = 1 / 4194304;
   var INV_32 = 1 / 4294967296;
@@ -447,7 +447,7 @@
     }
   }
 
-  // node_modules/@noble/ciphers/chacha.js
+  // ../../../plugin/node_modules/@noble/ciphers/chacha.js
   function chachaCore(s, k, n, out, cnt, rounds = 20) {
     let y00 = s[0], y01 = s[1], y02 = s[2], y03 = s[3], y04 = k[0], y05 = k[1], y06 = k[2], y07 = k[3], y08 = k[4], y09 = k[5], y10 = k[6], y11 = k[7], y12 = cnt, y13 = n[0], y14 = n[1], y15 = n[2];
     let x00 = y00, x01 = y01, x02 = y02, x03 = y03, x04 = y04, x05 = y05, x06 = y06, x07 = y07, x08 = y08, x09 = y09, x10 = y10, x11 = y11, x12 = y12, x13 = y13, x14 = y14, x15 = y15;
@@ -738,12 +738,11 @@
     /* @__PURE__ */ makeAead(false)
   );
 
-  // node_modules/@noble/hashes/utils.js
+  // ../../../plugin/node_modules/@noble/hashes/utils.js
   function isBytes2(a) {
     return a instanceof Uint8Array || ArrayBuffer.isView(a) && a.constructor.name === "Uint8Array" && "BYTES_PER_ELEMENT" in a && a.BYTES_PER_ELEMENT === 1;
   }
   var atitle2 = (title) => title ? `"${title}" ` : "";
-  var hasOwn = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
   function anumber2(n, title = "") {
     if (typeof n !== "number")
       throw new TypeError(atitle2(title) + "expected number, got " + typeof n);
@@ -785,17 +784,6 @@
     if (h.outputLen < 1 || h.blockLen < 1)
       throw new Error("hash blockLen / outputLen must be >= 1");
   }
-  var aobject = (value, label) => {
-    if (value === null || typeof value !== "object" || Array.isArray(value) || Object.prototype.toString.call(value) !== "[object Object]")
-      throw new TypeError(atitle2(label === "object" ? "" : label) + "expected object, got type=" + typeof value);
-  };
-  var aopts = (value, label) => {
-    aobject(value, label);
-    if (ArrayBuffer.isView(value))
-      throw new TypeError(`"${label}" expected object, got ArrayBuffer view`);
-    if (hasOwn(value, "__proto__"))
-      throw new TypeError(`"${label}.__proto__" is not allowed`);
-  };
   function aexists(instance, checkFinished = true) {
     if (checkFinished !== true && checkFinished !== false)
       throw new TypeError('"checkFinished" expected boolean, got type=' + typeof checkFinished);
@@ -870,47 +858,6 @@
     }
     return array;
   }
-  function utf8ToBytes(str) {
-    if (typeof str !== "string")
-      throw new TypeError("string expected");
-    const encoded = new TextEncoder().encode(str);
-    try {
-      return new Uint8Array(encoded);
-    } finally {
-      clean2(encoded);
-    }
-  }
-  function kdfInputToBytes(data, errorTitle = "") {
-    if (typeof data === "string")
-      return utf8ToBytes(data);
-    return abytes2(data, void 0, errorTitle);
-  }
-  function checkOpts2(defaults, opts, title = "opts", keys = []) {
-    aopts(defaults, "defaults");
-    if (opts !== void 0)
-      aopts(opts, title);
-    const merged = Object.assign(/* @__PURE__ */ Object.create(null), defaults, opts);
-    if (opts === void 0)
-      return merged;
-    const proto = Object.getPrototypeOf(opts);
-    if ((proto === Object.prototype || proto === null) && Object.getOwnPropertyNames(opts).length === Object.keys(opts).length)
-      return merged;
-    for (const k of keys.concat(Object.keys(defaults))) {
-      if (hasOwn(opts, k)) {
-        if (!Object.prototype.propertyIsEnumerable.call(opts, k))
-          merged[k] = opts[k];
-      } else if (k in opts) {
-        for (let p = proto; p !== null; p = Object.getPrototypeOf(p)) {
-          if (!hasOwn(p, k))
-            continue;
-          if (p === Object.prototype)
-            break;
-          throw new TypeError(`"${k}" option must be an own property`);
-        }
-      }
-    }
-    return merged;
-  }
   function _hashOnce(hash, message) {
     try {
       _checkOutputLength(hash.outputLen);
@@ -975,7 +922,7 @@
     oid: Uint8Array.from([6, 9, 96, 134, 72, 1, 101, 3, 4, 2, suffix])
   });
 
-  // node_modules/@noble/hashes/hmac.js
+  // ../../../plugin/node_modules/@noble/hashes/hmac.js
   var _HMAC = class {
     oHash;
     iHash;
@@ -1072,83 +1019,7 @@
     return hmac_;
   })();
 
-  // node_modules/@noble/hashes/pbkdf2.js
-  function pbkdf2Init(hash, _password, _salt, _opts) {
-    ahash(hash);
-    const opts = checkOpts2({ dkLen: 32, asyncTick: 10 }, _opts, "opts", ["c"]);
-    const { c, dkLen, asyncTick } = opts;
-    anumber2(c, "c");
-    anumber2(dkLen, "dkLen");
-    anumber2(asyncTick, "asyncTick");
-    if (c < 1)
-      throw new Error('"c" (iterations) must be >= 1');
-    if (dkLen < 1)
-      throw new RangeError('"dkLen" must be >= 1');
-    if (dkLen > (2 ** 32 - 1) * hash.outputLen)
-      throw new RangeError("derived key too long");
-    _checkOutputLength(dkLen, "dkLen");
-    const p = kdfInputToBytes(_password, "password");
-    try {
-      const s = kdfInputToBytes(_salt, "salt");
-      try {
-        const DK = new Uint8Array(dkLen);
-        const { iHash, oHash, outputLen } = hmac.create(hash, p);
-        const u = new Uint8Array(outputLen);
-        const eng = pbkdf2Engine(iHash, oHash, s, u);
-        return { c, dkLen, asyncTick, DK, outputLen, eng };
-      } finally {
-        if (typeof _salt === "string")
-          clean2(s);
-      }
-    } finally {
-      if (typeof _password === "string")
-        clean2(p);
-    }
-  }
-  function pbkdf2Engine(iHash, oHash, salt2, u) {
-    const counter2 = new Uint8Array(4);
-    const view = createView(counter2);
-    const salted = iHash._cloneInto().update(salt2);
-    const work = oHash._cloneInto();
-    const iClone = iHash._cloneInto;
-    const oClone = oHash._cloneInto;
-    return {
-      u1: (ti, Ti) => {
-        view.setInt32(0, ti, false);
-        salted._cloneInto(work).update(counter2).digestInto(u);
-        oHash._cloneInto(work).update(u).digestInto(u);
-        Ti.set(u.subarray(0, Ti.length));
-      },
-      // Whole `F` inner loop for the sync variant: one optimized function owns the hot loop.
-      rounds: (c, Ti) => {
-        for (let ui = 1; ui < c; ui++) {
-          iClone.call(iHash, work).update(u).digestInto(u);
-          oClone.call(oHash, work).update(u).digestInto(u);
-          for (let i = 0; i < Ti.length; i++)
-            Ti[i] ^= u[i];
-        }
-      },
-      output: (DK) => {
-        iHash.destroy();
-        oHash.destroy();
-        salted.destroy();
-        work.destroy();
-        clean2(u);
-        return DK;
-      }
-    };
-  }
-  function pbkdf2(hash, password, salt2, opts) {
-    const { c, dkLen, DK, outputLen, eng } = pbkdf2Init(hash, password, salt2, opts);
-    for (let ti = 1, pos = 0; pos < dkLen; ti++, pos += outputLen) {
-      const Ti = DK.subarray(pos, pos + outputLen);
-      eng.u1(ti, Ti);
-      eng.rounds(c, Ti);
-    }
-    return eng.output(DK);
-  }
-
-  // node_modules/@noble/hashes/_u64.js
+  // ../../../plugin/node_modules/@noble/hashes/_u64.js
   var fromNumH = (n) => n / 2 ** 32 | 0;
   var fromNumL = (n) => n >>> 0;
   function setU64FromNum(view, byteOffset, n, isLE2) {
@@ -1158,7 +1029,7 @@
     view.setUint32(byteOffset + 4, isLE2 ? h : l, isLE2);
   }
 
-  // node_modules/@noble/hashes/_md.js
+  // ../../../plugin/node_modules/@noble/hashes/_md.js
   var HashMD = class {
     blockLen;
     outputLen;
@@ -1299,7 +1170,7 @@
     -1516613119
   );
 
-  // node_modules/@noble/hashes/sha2.js
+  // ../../../plugin/node_modules/@noble/hashes/sha2.js
   var SHA256_K = /* @__PURE__ */ _primeRoots(
     /* @__PURE__ */ new Int32Array(64),
     Math.cbrt,
@@ -1459,8 +1330,26 @@
   // src/crypto.ts
   var toHex = bytesToHex;
   var fromHex = hexToBytes;
-  function pbkdf2Sha256(password, salt2, iterations2, length = 32) {
-    return pbkdf2(sha256, password, salt2, { c: iterations2, dkLen: length });
+  async function yieldToHost() {
+    await phoenix.fetch("http://127.0.0.1:9/", {}).catch(() => {
+    });
+  }
+  var KDF_SLICE = 1500;
+  async function pbkdf2Sha256Chunked(password, salt2, iterations2, length = 32) {
+    const prf = hmac.create(sha256, password);
+    const out = new Uint8Array(length);
+    for (let block = 1, pos = 0; pos < length; block++, pos += 32) {
+      const counter2 = Uint8Array.of(block >>> 24, block >>> 16 & 255, block >>> 8 & 255, block & 255);
+      const u = prf.clone().update(salt2).update(counter2).digest();
+      const t = u.slice();
+      for (let i = 1; i < iterations2; i++) {
+        if (i % KDF_SLICE === 0) await yieldToHost();
+        prf.clone().update(u).digestInto(u);
+        for (let j = 0; j < t.length; j++) t[j] ^= u[j];
+      }
+      out.set(t.subarray(0, Math.min(32, length - pos)), pos);
+    }
+    return out;
   }
   function aeadSeal(key2, nonce, plaintext, aad) {
     return chacha20poly1305(key2, nonce, aad).encrypt(plaintext);
@@ -1600,14 +1489,14 @@
     const envelope = { v: VERSION, iterations, salt, counter, blob: toHex(sealed) };
     phoenix.storage.set(STORAGE_KEY, envelope);
   }
-  function unlock(password, seed) {
+  async function unlock(password, seed) {
     if (!password) return "empty-password";
     const raw = phoenix.storage.get(STORAGE_KEY);
     if (raw === void 0 || raw === null) {
       salt = toHex(randomBytes2(SALT_LENGTH));
       iterations = ITERATIONS;
       counter = 0;
-      const freshKey2 = pbkdf2Sha256(utf8Encode(password), fromHex(salt), iterations);
+      const freshKey2 = await pbkdf2Sha256Chunked(utf8Encode(password), fromHex(salt), iterations);
       if (key !== null) key.fill(0);
       key = freshKey2;
       policy = { switches: { ...seed.switches }, secret: seed.secret };
@@ -1619,7 +1508,7 @@
     let nextKey;
     let opened;
     try {
-      nextKey = pbkdf2Sha256(utf8Encode(password), fromHex(saved.salt), saved.iterations);
+      nextKey = await pbkdf2Sha256Chunked(utf8Encode(password), fromHex(saved.salt), saved.iterations);
       opened = aeadOpen(
         nextKey,
         nonceFor(saved.counter),
@@ -1643,7 +1532,7 @@
     if (key !== null) key.fill(0);
     nextKey.fill(0);
     const nextSalt = toHex(randomBytes2(SALT_LENGTH));
-    const freshKey = pbkdf2Sha256(utf8Encode(password), fromHex(nextSalt), saved.iterations);
+    const freshKey = await pbkdf2Sha256Chunked(utf8Encode(password), fromHex(nextSalt), saved.iterations);
     salt = nextSalt;
     iterations = saved.iterations;
     counter = 0;
@@ -1657,11 +1546,11 @@
     key = null;
     policy = null;
   }
-  function changePassword(password) {
+  async function changePassword(password) {
     if (policy === null || key === null) return "locked";
     if (!password) return "empty-password";
     const nextSalt = toHex(randomBytes2(SALT_LENGTH));
-    const nextKey = pbkdf2Sha256(utf8Encode(password), fromHex(nextSalt), iterations);
+    const nextKey = await pbkdf2Sha256Chunked(utf8Encode(password), fromHex(nextSalt), iterations);
     key.fill(0);
     key = nextKey;
     salt = nextSalt;
@@ -1718,20 +1607,23 @@
     return diffs;
   }
   function pressUnlock() {
-    const failure = unlock(passwordValue(), rowPolicy());
-    if (failure !== null) {
-      phoenix.log.warn(`sunbird-mcp: unlock refused (${failure})`);
-      return;
-    }
-    const diffs = rowDiffs();
-    if (diffs.length > 0) {
-      phoenix.log.warn(
-        `sunbird-mcp: policy differs from the settings rows (policy->row): ${diffs.join(", ")}`
-      );
-    }
-    phoenix.log.info(`sunbird-mcp: unlocked (switches: ${enabledSwitches().join(",") || "none"})`);
-    report();
-    start();
+    return unlock(passwordValue(), rowPolicy()).then((failure) => {
+      if (failure !== null) {
+        phoenix.log.warn(`sunbird-mcp: unlock refused (${failure})`);
+        return;
+      }
+      const diffs = rowDiffs();
+      if (diffs.length > 0) {
+        phoenix.log.warn(
+          `sunbird-mcp: policy differs from the settings rows (policy->row): ${diffs.join(", ")}`
+        );
+      }
+      phoenix.log.info(`sunbird-mcp: unlocked (switches: ${enabledSwitches().join(",") || "none"})`);
+      report();
+      start();
+    }).catch((err) => {
+      phoenix.log.error(`sunbird-mcp: unlock failed: ${String(err)}`);
+    });
   }
   function pressLock() {
     const secret = bridgeSecret();
@@ -1750,13 +1642,16 @@
     if (secret) void report([], secret);
   }
   function pressChangePassword() {
-    const failure = changePassword(String(settings.new_password ?? ""));
-    if (failure !== null) {
-      const why = failure === "locked" ? "the policy is locked; enter the password and press Unlock" : "the new password is empty";
-      phoenix.log.warn(`sunbird-mcp: password change refused (${why})`);
-      return;
-    }
-    phoenix.log.info("sunbird-mcp: password changed; the policy was re-sealed under a fresh salt");
+    return changePassword(String(settings.new_password ?? "")).then((failure) => {
+      if (failure !== null) {
+        const why = failure === "locked" ? "the policy is locked; enter the password and press Unlock" : "the new password is empty";
+        phoenix.log.warn(`sunbird-mcp: password change refused (${why})`);
+        return;
+      }
+      phoenix.log.info("sunbird-mcp: password changed; the policy was re-sealed under a fresh salt");
+    }).catch((err) => {
+      phoenix.log.error(`sunbird-mcp: password change failed: ${String(err)}`);
+    });
   }
   var refuseLocked = () => {
     if (!hasPolicy()) return;

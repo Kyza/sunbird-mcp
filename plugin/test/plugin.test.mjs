@@ -1,7 +1,12 @@
 // node --test plugin/test/ — runs the built artifact the way Sunbird loads it, against a fake bridge.
 import assert from "node:assert/strict";
 import { createCipheriv, createDecipheriv, pbkdf2Sync, randomBytes } from "node:crypto";
+import { dirname, join } from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
+import { pbkdf2 } from "@noble/hashes/pbkdf2.js";
+import { sha256 } from "@noble/hashes/sha2.js";
+import { build } from "esbuild";
 import {
   lastResult,
   load,
@@ -611,4 +616,38 @@ test("Change Password while locked is refused and leaves the sealed policy alone
   assert.equal(JSON.stringify(b.storage.data.policy), sealed);
   assert.match(b.logs.warn.at(-1), /password change refused \(the policy is locked/);
   b.unload();
+});
+
+test("the chunked KDF equals noble's pbkdf2 across slice boundaries", async () => {
+  const here = dirname(fileURLToPath(import.meta.url));
+  const built = await build({
+    entryPoints: [join(here, "..", "src", "crypto.ts")],
+    bundle: true,
+    format: "iife",
+    globalName: "cryptoMod",
+    write: false,
+    logLevel: "silent",
+  });
+  const mod = new Function("phoenix", `${built.outputFiles[0].text}\nreturn cryptoMod;`)({
+    fetch: () => Promise.resolve({ status: 0 }),
+  });
+
+  const encoder = new TextEncoder();
+  // Every case crosses at least one 1500-iteration slice except the shortest; the last exercises
+  // a second output block as well.
+  const cases = [
+    ["pw", "salt", 1, 32],
+    ["pw", "salt", 1499, 32],
+    ["correct horse battery", "0123456789abcdef", 1500, 32],
+    ["correct horse battery", "0123456789abcdef", 1501, 32],
+    ["ünïcode password", "f00d", 3333, 32],
+    ["a password longer than the HMAC block size", "a salt of odd length", 60_000, 48],
+  ];
+  for (const [password, salt, iterations, length] of cases) {
+    const pw = encoder.encode(password);
+    const s = encoder.encode(salt);
+    const got = await mod.pbkdf2Sha256Chunked(pw, s, iterations, length);
+    const want = pbkdf2(sha256, pw, s, { c: iterations, dkLen: length });
+    assert.deepEqual(got, want, `${iterations} iterations, ${length} bytes`);
+  }
 });
