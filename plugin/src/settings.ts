@@ -1,5 +1,5 @@
 import { report, start, stop } from "./chain";
-import { bridgeSecret, hasPolicy, lock, setSecret, setSwitch, switchEnabled, unlock } from "./policy";
+import { bridgeSecret, hasPolicy, lock, resetPolicy, setSecret, setSwitch, switchEnabled, unlock } from "./policy";
 
 // Switch key -> plain-English title. The Op names the switch it needs; the Tool list lives in the bridge.
 const SWITCHES = {
@@ -48,6 +48,18 @@ function pressLock(): void {
   if (secret) void report([], secret);
 }
 
+// The forgotten-password recovery: no confirm exists in the settings API, so the label itself
+// says what is lost, and deleting an absent entry is harmless (pressing it twice changes nothing).
+function pressReset(): void {
+  const secret = bridgeSecret();
+  resetPolicy();
+  stop();
+  phoenix.log.info(
+    "sunbird-mcp: policy reset; the settings rows will be sealed anew on the next Unlock",
+  );
+  if (secret) void report([], secret);
+}
+
 const refuseLocked = (): void => {
   // Nothing sealed yet: the rows are the seed the first Unlock seals, so a change is not lost.
   if (!hasPolicy()) return;
@@ -71,6 +83,13 @@ const spec: Record<string, Phoenix.SettingSpec> = {
     title: "Lock",
     description: "Forget the policy and stop the chain",
     onPress: pressLock,
+  },
+  reset: {
+    type: "button",
+    title: "Reset Policy (Forgets Password)",
+    description:
+      "Deletes the sealed policy and stops the chain; the next Unlock seals these rows from scratch. Pressing it again is harmless",
+    onPress: pressReset,
   },
   secret: {
     type: "secret",

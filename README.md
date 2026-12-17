@@ -103,7 +103,7 @@ While the policy is locked, switch and secret changes are refused; unlock it fir
 |---|---|
 | Tool call fails with "plugin not connected" | bridge not running, Discord not running, plugin disabled, or wrong secret |
 | Plugin log: "locked; enter the password" | the policy is locked; enter the password and press Unlock |
-| Plugin log: "unlock refused (wrong-password)" | password does not open this policy (or the blob was damaged) |
+| Plugin log: "unlock refused (wrong-password)" | password does not open this policy (or the blob was damaged); forgot it? press **Reset Policy (Forgets Password)** and set the switches again |
 | Plugin log: "rejected the secret (401)" | secret in the plugin ≠ `~/.config/sunbird-mcp/secret`; fix it, press Reconnect |
 | Plugin log: "chain stopped after 3 failures" | bridge was down when the chain re-armed; press Reconnect |
 | `no UI map entry …` | that client-side tool has not been mapped for your Discord build yet |

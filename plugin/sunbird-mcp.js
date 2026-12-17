@@ -1657,6 +1657,10 @@
     key = null;
     policy = null;
   }
+  function resetPolicy() {
+    lock();
+    phoenix.storage.delete(STORAGE_KEY);
+  }
   function setSwitch(name, on) {
     if (policy === null) return false;
     policy.switches[name] = on;
@@ -1707,6 +1711,15 @@
     phoenix.log.info("sunbird-mcp: locked");
     if (secret) void report([], secret);
   }
+  function pressReset() {
+    const secret = bridgeSecret();
+    resetPolicy();
+    stop();
+    phoenix.log.info(
+      "sunbird-mcp: policy reset; the settings rows will be sealed anew on the next Unlock"
+    );
+    if (secret) void report([], secret);
+  }
   var refuseLocked = () => {
     if (!hasPolicy()) return;
     phoenix.log.warn("sunbird-mcp: the policy is locked; enter the password and press Unlock");
@@ -1728,6 +1741,12 @@
       title: "Lock",
       description: "Forget the policy and stop the chain",
       onPress: pressLock
+    },
+    reset: {
+      type: "button",
+      title: "Reset Policy (Forgets Password)",
+      description: "Deletes the sealed policy and stops the chain; the next Unlock seals these rows from scratch. Pressing it again is harmless",
+      onPress: pressReset
     },
     secret: {
       type: "secret",

@@ -105,6 +105,9 @@ test("the settings are the ten capability switches off by default, plus the poli
   assert.equal(b.schema.secret.type, "secret");
   assert.equal(b.schema.unlock.type, "button");
   assert.equal(b.schema.lock.type, "button");
+  assert.equal(b.schema.reset.type, "button");
+  assert.match(b.schema.reset.title, /^Reset Policy/);
+  assert.equal(typeof b.schema.reset.onPress, "function");
   assert.equal(b.schema.reconnect.type, "button");
   assert.equal(typeof b.schema.unlock.onPress, "function");
   assert.equal(typeof b.schema.lock.onPress, "function");
@@ -458,6 +461,37 @@ test("unlocking a rolled-back envelope re-keys, so no key ever repeats a nonce",
   const after = b.storage.data.policy;
   assert.notEqual(after.salt, rolledBack.salt, "a fresh salt on unlock means a fresh key");
   assert.equal(after.counter, 1, "the counter restarts under the new key");
+  b.unload();
+});
+
+test("Reset Policy wipes the blob, locks, and the next Unlock seals the rows anew", async () => {
+  const b = await ready();
+  setSetting(b, "send", true);
+  await settle();
+  const before = { ...b.storage.data.policy };
+  const held = nextHeld(b);
+
+  b.schema.reset.onPress();
+  await settle();
+  assert.equal(b.storage.data.policy, undefined, "the sealed policy is gone");
+  assert.deepEqual(b.switches.at(-1), { switches: [] }, "the bridge is told to hide everything");
+  held.resolve(reply(204));
+  await settle();
+  const count = b.nextCount;
+
+  // locked: nothing arms, and the rows are only a seed again
+  setSetting(b, "read_users", true);
+  await settle();
+  assert.equal(b.nextCount, count);
+  b.schema.reset.onPress(); // idempotent: an absent entry stays absent
+  assert.equal(b.storage.data.policy, undefined);
+
+  unlock(b, "pw");
+  await settle();
+  const after = b.storage.data.policy;
+  assert.notEqual(after.salt, before.salt, "sealed from scratch, under a fresh salt");
+  assert.equal(after.counter, 1);
+  assert.equal(new URL(nextHeld(b).url).searchParams.get("switches"), "read_users,send");
   b.unload();
 });
 
