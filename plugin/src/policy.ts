@@ -5,7 +5,7 @@ import {
   aeadOpen,
   aeadSeal,
   fromHex,
-  pbkdf2Sha256,
+  pbkdf2Sha256Chunked,
   randomBytes,
   toHex,
   utf8Decode,
@@ -108,14 +108,14 @@ function save(): void {
 
 // Derives the key from `password` and opens the stored policy. With nothing stored, the
 // first Unlock seals `seed` (the settings rows as they stand). Returns null on success.
-export function unlock(password: string, seed: Policy): UnlockFailure | null {
+export async function unlock(password: string, seed: Policy): Promise<UnlockFailure | null> {
   if (!password) return "empty-password";
   const raw = phoenix.storage.get<unknown>(STORAGE_KEY);
   if (raw === undefined || raw === null) {
     salt = toHex(randomBytes(SALT_LENGTH));
     iterations = ITERATIONS;
     counter = 0;
-    const freshKey = pbkdf2Sha256(utf8Encode(password), fromHex(salt), iterations);
+    const freshKey = await pbkdf2Sha256Chunked(utf8Encode(password), fromHex(salt), iterations);
     if (key !== null) key.fill(0);
     key = freshKey;
     policy = { switches: { ...seed.switches }, secret: seed.secret };
@@ -127,7 +127,7 @@ export function unlock(password: string, seed: Policy): UnlockFailure | null {
   let nextKey: Uint8Array;
   let opened: Uint8Array | null;
   try {
-    nextKey = pbkdf2Sha256(utf8Encode(password), fromHex(saved.salt), saved.iterations);
+    nextKey = await pbkdf2Sha256Chunked(utf8Encode(password), fromHex(saved.salt), saved.iterations);
     opened = aeadOpen(
       nextKey,
       nonceFor(saved.counter),
@@ -153,7 +153,7 @@ export function unlock(password: string, seed: Policy): UnlockFailure | null {
   // Re-key on every successful unlock: a restored old envelope would otherwise bring back an
   // already-used counter under the same key, and the next save would reuse a nonce.
   const nextSalt = toHex(randomBytes(SALT_LENGTH));
-  const freshKey = pbkdf2Sha256(utf8Encode(password), fromHex(nextSalt), saved.iterations);
+  const freshKey = await pbkdf2Sha256Chunked(utf8Encode(password), fromHex(nextSalt), saved.iterations);
   salt = nextSalt;
   iterations = saved.iterations;
   counter = 0;
@@ -172,11 +172,11 @@ export function lock(): void {
 export type ChangeFailure = "locked" | "empty-password";
 
 // Re-keys the unlocked policy under the new password and a fresh salt, then re-seals it.
-export function changePassword(password: string): ChangeFailure | null {
+export async function changePassword(password: string): Promise<ChangeFailure | null> {
   if (policy === null || key === null) return "locked";
   if (!password) return "empty-password";
   const nextSalt = toHex(randomBytes(SALT_LENGTH));
-  const nextKey = pbkdf2Sha256(utf8Encode(password), fromHex(nextSalt), iterations);
+  const nextKey = await pbkdf2Sha256Chunked(utf8Encode(password), fromHex(nextSalt), iterations);
   key.fill(0);
   key = nextKey;
   salt = nextSalt;

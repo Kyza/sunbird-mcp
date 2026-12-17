@@ -84,6 +84,8 @@ export function makeBridge({ pluginSecret = "s3cret", bridgeSecret = "s3cret", d
       patchProps: () => () => {},
     },
     fetch(url, init = {}) {
+      // The KDF's yield: the host refuses the connection instantly, and only the await matters.
+      if (url === "http://127.0.0.1:9/") return Promise.reject(new Error("connection refused"));
       if (down) return Promise.reject(new Error("bridge down"));
       const path = new URL(url).pathname;
       const sent = (init.headers || {})["X-Bridge-Secret"];

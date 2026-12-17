@@ -2,6 +2,7 @@
 // writing its own: SHA-256 and PBKDF2 from @noble/hashes, ChaCha20-Poly1305 from @noble/ciphers.
 // The plugin tests cross-check the sealed policy against Node's crypto.
 import { chacha20poly1305 } from "@noble/ciphers/chacha.js";
+import { hmac } from "@noble/hashes/hmac.js";
 import { pbkdf2 } from "@noble/hashes/pbkdf2.js";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex, hexToBytes } from "@noble/hashes/utils.js";
@@ -17,6 +18,40 @@ export function pbkdf2Sha256(
   length = 32,
 ): Uint8Array {
   return pbkdf2(sha256, password, salt, { c: iterations, dkLen: length });
+}
+
+// The host kills any synchronous task after 1-2 s, so a long KDF has to let it breathe. A real
+// IO await resets that per-task budget; port 9 refuses instantly, so the yield costs nothing and
+// the refusal is expected and swallowed.
+async function yieldToHost(): Promise<void> {
+  await phoenix.fetch("http://127.0.0.1:9/", {}).catch(() => {});
+}
+
+const KDF_SLICE = 1500;
+
+// PBKDF2-HMAC-SHA256 (RFC 8018), the same bytes as `pbkdf2` above, but in slices the host can
+// survive: the PRF state lives in locals across each await, so no single task runs the whole count.
+export async function pbkdf2Sha256Chunked(
+  password: Uint8Array,
+  salt: Uint8Array,
+  iterations: number,
+  length = 32,
+): Promise<Uint8Array> {
+  const prf = hmac.create(sha256, password);
+  const out = new Uint8Array(length);
+  for (let block = 1, pos = 0; pos < length; block++, pos += 32) {
+    const counter = Uint8Array.of(block >>> 24, (block >>> 16) & 0xff, (block >>> 8) & 0xff, block & 0xff);
+    // U1 = PRF(password, salt || INT_32_BE(block)); T = U1 ^ U2 ^ ... ^ Uc
+    const u = prf.clone().update(salt).update(counter).digest();
+    const t = u.slice();
+    for (let i = 1; i < iterations; i++) {
+      if (i % KDF_SLICE === 0) await yieldToHost();
+      prf.clone().update(u).digestInto(u);
+      for (let j = 0; j < t.length; j++) t[j] ^= u[j];
+    }
+    out.set(t.subarray(0, Math.min(32, length - pos)), pos);
+  }
+  return out;
 }
 
 // ChaCha20-Poly1305 AEAD (RFC 8439): ciphertext followed by the 16-byte tag.

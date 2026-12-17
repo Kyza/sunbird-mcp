@@ -51,21 +51,28 @@ function rowDiffs(): string[] {
   return diffs;
 }
 
-function pressUnlock(): void {
-  const failure = unlock(passwordValue(), rowPolicy());
-  if (failure !== null) {
-    phoenix.log.warn(`sunbird-mcp: unlock refused (${failure})`);
-    return;
-  }
-  const diffs = rowDiffs();
-  if (diffs.length > 0) {
-    phoenix.log.warn(
-      `sunbird-mcp: policy differs from the settings rows (policy->row): ${diffs.join(", ")}`,
-    );
-  }
-  phoenix.log.info(`sunbird-mcp: unlocked (switches: ${enabledSwitches().join(",") || "none"})`);
-  report();
-  start();
+// The KDF yields to the host now, so the press returns a promise; the host ignores it, which is
+// why a failure has to be logged here rather than thrown.
+function pressUnlock(): Promise<void> {
+  return unlock(passwordValue(), rowPolicy())
+    .then((failure) => {
+      if (failure !== null) {
+        phoenix.log.warn(`sunbird-mcp: unlock refused (${failure})`);
+        return;
+      }
+      const diffs = rowDiffs();
+      if (diffs.length > 0) {
+        phoenix.log.warn(
+          `sunbird-mcp: policy differs from the settings rows (policy->row): ${diffs.join(", ")}`,
+        );
+      }
+      phoenix.log.info(`sunbird-mcp: unlocked (switches: ${enabledSwitches().join(",") || "none"})`);
+      report();
+      start();
+    })
+    .catch((err: unknown) => {
+      phoenix.log.error(`sunbird-mcp: unlock failed: ${String(err)}`);
+    });
 }
 
 function pressLock(): void {
@@ -90,17 +97,22 @@ function pressReset(): void {
   if (secret) void report([], secret);
 }
 
-function pressChangePassword(): void {
-  const failure = changePassword(String(settings.new_password ?? ""));
-  if (failure !== null) {
-    const why =
-      failure === "locked"
-        ? "the policy is locked; enter the password and press Unlock"
-        : "the new password is empty";
-    phoenix.log.warn(`sunbird-mcp: password change refused (${why})`);
-    return;
-  }
-  phoenix.log.info("sunbird-mcp: password changed; the policy was re-sealed under a fresh salt");
+function pressChangePassword(): Promise<void> {
+  return changePassword(String(settings.new_password ?? ""))
+    .then((failure) => {
+      if (failure !== null) {
+        const why =
+          failure === "locked"
+            ? "the policy is locked; enter the password and press Unlock"
+            : "the new password is empty";
+        phoenix.log.warn(`sunbird-mcp: password change refused (${why})`);
+        return;
+      }
+      phoenix.log.info("sunbird-mcp: password changed; the policy was re-sealed under a fresh salt");
+    })
+    .catch((err: unknown) => {
+      phoenix.log.error(`sunbird-mcp: password change failed: ${String(err)}`);
+    });
 }
 
 const refuseLocked = (): void => {
