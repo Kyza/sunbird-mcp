@@ -163,6 +163,26 @@ Before any publish or submit step:
 Submission mechanics live in the marketplace
 [`SUBMISSION.md`](https://github.com/omacom/omarchy-plugin-marketplace/blob/main/SUBMISSION.md).
 
+## Reloading and the Sunbird host
+
+- The debug shell (`127.0.0.1:4242`, `X-Sunbird-Token` from
+  `~/.local/share/discord-phoenix/sunbird/debug-shell-token`, open DevTools
+  first) is the only dev loop: `GET|PUT|DELETE /plugins/<name>` (a PUT
+  replaces the source and starts it - the same route Edit Code's Save &
+  Reload uses), `POST /plugins/<name>/{reload,enable,disable,setting,press}`,
+  `POST /eval` (raw JS body, synchronous value, promises are not awaited),
+  `GET /logs`.
+- Copy the bundle into `~/.local/share/discord-phoenix/sunbird/plugins/`
+  **and** PUT it. A bare `reload`, `enable` or `disable` re-executes the
+  stored source, never the file on disk; only a PUT (or re-picking the file)
+  replaces it.
+- One synchronous JS task is cut off after 1-2 s. An `await` on real IO (a
+  fetch to a refused port) or `phoenix.sleep(ms)` resets the budget, so long
+  work is chunked and retries are paced with sleep. `phoenix.sleep` takes
+  milliseconds (max one hour) - it is the host's only timer.
+- `GET /logs` is an in-memory ring that chatty plugins and the shader
+  background push out fast: read it right after the action, or log to a file.
+
 ## Gates
 
 A change is finished when these run clean, in this order:
