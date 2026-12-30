@@ -1,0 +1,109 @@
+// Base64, hex and JSON-safe encoding shared by the Ops.
+// QuickJS is not a browser: TextEncoder/TextDecoder are absent at runtime, so this is hand-written.
+
+const ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+const LOOKUP: Record<string, number> = {};
+for (let i = 0; i < ALPHABET.length; i++) LOOKUP[ALPHABET[i]] = i;
+
+export function base64Encode(bytes: Uint8Array): string {
+  let out = "";
+  for (let i = 0; i < bytes.length; i += 3) {
+    const a = bytes[i];
+    const hasB = i + 1 < bytes.length;
+    const hasC = i + 2 < bytes.length;
+    const b = hasB ? bytes[i + 1] : 0;
+    const c = hasC ? bytes[i + 2] : 0;
+    out += ALPHABET[a >> 2];
+    out += ALPHABET[((a & 3) << 4) | (b >> 4)];
+    out += hasB ? ALPHABET[((b & 15) << 2) | (c >> 6)] : "=";
+    out += hasC ? ALPHABET[c & 63] : "=";
+  }
+  return out;
+}
+
+export function base64Decode(text: string): Uint8Array {
+  const clean = text.replace(/\s+/g, "");
+  if (clean.length % 4 !== 0) throw new Error("invalid base64: length is not a multiple of 4");
+  let padding = 0;
+  if (clean.endsWith("==")) padding = 2;
+  else if (clean.endsWith("=")) padding = 1;
+  const out = new Uint8Array((clean.length / 4) * 3 - padding);
+  let pos = 0;
+  for (let i = 0; i < clean.length; i += 4) {
+    const isLast = i + 4 === clean.length;
+    const chars = [clean[i], clean[i + 1], clean[i + 2], clean[i + 3]];
+    for (let j = 0; j < 4; j++) {
+      const ch = chars[j];
+      if (ch === "=") {
+        if (!isLast || (j !== 2 && j !== 3)) throw new Error("invalid base64 padding");
+        chars[j] = "A";
+      } else if (LOOKUP[ch] === undefined) {
+        throw new Error("invalid base64 character");
+      }
+    }
+    const n =
+      (LOOKUP[chars[0]] << 18) |
+      (LOOKUP[chars[1]] << 12) |
+      (LOOKUP[chars[2]] << 6) |
+      LOOKUP[chars[3]];
+    if (pos < out.length) out[pos++] = (n >> 16) & 0xff;
+    if (pos < out.length) out[pos++] = (n >> 8) & 0xff;
+    if (pos < out.length) out[pos++] = n & 0xff;
+  }
+  return out;
+}
+
+export function hexEncode(bytes: Uint8Array): string {
+  let out = "";
+  for (let i = 0; i < bytes.length; i++) out += bytes[i].toString(16).padStart(2, "0");
+  return out;
+}
+
+/** Turns `{"$bytes_base64": "..."}` markers (recursively) into `Uint8Array` values. */
+export function decodeByteMarkers(value: unknown): unknown {
+  if (value instanceof Uint8Array) return value;
+  if (Array.isArray(value)) return value.map(decodeByteMarkers);
+  if (value !== null && typeof value === "object") {
+    const record = value as Record<string, unknown>;
+    const keys = Object.keys(record);
+    if (keys.length === 1 && keys[0] === "$bytes_base64") {
+      if (typeof record.$bytes_base64 !== "string") {
+        throw new Error("$bytes_base64 must be a base64 string");
+      }
+      return base64Decode(record.$bytes_base64);
+    }
+    const out: Record<string, unknown> = {};
+    for (const key of keys) out[key] = decodeByteMarkers(record[key]);
+    return out;
+  }
+  return value;
+}
+
+/** JSON.stringify without throwing on odd values; `undefined` becomes its string. */
+export function jsonSafe(value: unknown): unknown {
+  try {
+    const json = JSON.stringify(value);
+    return json === undefined ? String(value) : JSON.parse(json);
+  } catch {
+    return String(value);
+  }
+}
+
+/**
+ * Encodes a return value for the bridge: `undefined` -> null, a function (Remover/handle) ->
+ * true, a `Uint8Array` -> `{"$bytes_base64": "..."}`, arrays and objects recursively.
+ */
+export function encodeValue(value: unknown): unknown {
+  if (value === undefined) return null;
+  if (typeof value === "function") return true;
+  if (value instanceof Uint8Array) return { $bytes_base64: base64Encode(value) };
+  if (Array.isArray(value)) return value.map(encodeValue);
+  if (value !== null && typeof value === "object") {
+    const record = value as Record<string, unknown>;
+    const out: Record<string, unknown> = {};
+    for (const key of Object.keys(record)) out[key] = encodeValue(record[key]);
+    return out;
+  }
+  if (typeof value === "number" && !Number.isFinite(value)) return null;
+  return value;
+}

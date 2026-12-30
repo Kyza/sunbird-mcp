@@ -1,8 +1,16 @@
+//! Drives the loopback MCP server the way a client and the JS plugin do, without Sunbird.
+
+use std::sync::Arc;
 use std::time::Duration;
 
 use serde_json::{json, Value};
+use sunbird_mcp::{
+    auth::{self, KeyVerifier},
+    chain::OpResult,
+    server::{self, AppState},
+};
 
-const DISCORD_BODY: &str = r#"[{"id":"42","channel_id":"123","content":"hello from fake discord","timestamp":"2026-11-28T10:00:00.000000+00:00","edited_timestamp":null,"author":{"id":"7","username":"tester","global_name":"Sunbird MCP","collectibles":{"nameplate":{"sku_id":"1"}},"analytics_id":"x"},"attachments":[],"reactions":[],"collectibles":{"nameplate":{"sku_id":"1"}},"analytics_id":"y"}]"#;
+const API_KEY: &str = "sbmcp_good_key";
 
 async fn body_json(response: reqwest::Response) -> Value {
     let content_type = response
@@ -27,6 +35,7 @@ async fn mcp_session(client: &reqwest::Client, base: &str) -> (String, String) {
     let response = client
         .post(format!("{base}/mcp"))
         .header("accept", "application/json, text/event-stream")
+        .header("authorization", format!("Bearer {API_KEY}"))
         .json(&json!({
             "jsonrpc": "2.0",
             "id": 1,
@@ -58,6 +67,7 @@ async fn mcp_session(client: &reqwest::Client, base: &str) -> (String, String) {
     let response = client
         .post(format!("{base}/mcp"))
         .header("accept", "application/json, text/event-stream")
+        .header("authorization", format!("Bearer {API_KEY}"))
         .header("mcp-session-id", &session)
         .header("mcp-protocol-version", &version)
         .json(&json!({"jsonrpc": "2.0", "method": "notifications/initialized"}))
@@ -79,6 +89,7 @@ async fn mcp_call(
         .post(format!("{base}/mcp"))
         .header("accept", "application/json, text/event-stream")
         .header("content-type", "application/json")
+        .header("authorization", format!("Bearer {API_KEY}"))
         .header("mcp-session-id", session)
         .header("mcp-protocol-version", version)
         .json(&payload)
@@ -91,17 +102,6 @@ async fn mcp_call(
         response.status()
     );
     body_json(response).await
-}
-
-async fn report_switches(client: &reqwest::Client, base: &str, secret: &str, switches: &[&str]) {
-    let response = client
-        .post(format!("{base}/switches"))
-        .header("x-bridge-secret", secret)
-        .json(&json!({"switches": switches}))
-        .send()
-        .await
-        .expect("switches report");
-    assert_eq!(response.status(), reqwest::StatusCode::OK);
 }
 
 async fn list_names(
@@ -149,173 +149,144 @@ async fn call(
     .await
 }
 
-async fn fake_plugin(base: String, secret: String) {
-    let client = reqwest::Client::new();
-    loop {
-        let response = client
-            .get(format!("{base}/next?wait=5"))
-            .header("x-bridge-secret", &secret)
-            .send()
-            .await;
-        let Ok(response) = response else {
-            tokio::time::sleep(Duration::from_millis(20)).await;
-            continue;
-        };
-        if response.status() != reqwest::StatusCode::OK {
-            tokio::time::sleep(Duration::from_millis(20)).await;
-            continue;
-        }
-        let op: Value = response.json().await.expect("op body");
-        assert!(
-            op["switch"].is_string(),
-            "every Op carries its switch: {op}"
-        );
-        let result = json!({
-            "id": op["id"],
-            "ok": true,
-            "value": {"status": 200, "body": DISCORD_BODY},
-        });
-        let _ = client
-            .post(format!("{base}/result"))
-            .header("x-bridge-secret", &secret)
-            .json(&result)
-            .send()
-            .await;
-    }
+async fn start() -> (String, Arc<AppState>) {
+    let state = Arc::new(AppState::new(
+        0,
+        vec![KeyVerifier {
+            name: "test".into(),
+            verifier: auth::sha256_hex(API_KEY),
+        }],
+    ));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let state_for_serve = state.clone();
+    tokio::spawn(async move {
+        let _ = server::serve(listener, state_for_serve).await;
+    });
+    (format!("http://127.0.0.1:{port}"), state)
 }
 
 #[tokio::test]
-async fn bridge_accepts_mcp_and_relays_a_tool_call_through_the_chain() {
-    let dir = tempfile::tempdir().unwrap();
-    let (addr, secret) = sunbird_mcp::server::start(0, dir.path().to_path_buf())
-        .await
-        .expect("server starts");
-    let base = format!("http://{addr}");
+async fn the_server_requires_a_bearer_key_for_health_and_mcp() {
+    let (base, _state) = start().await;
     let client = reqwest::Client::new();
 
-    // Plugin endpoints refuse a missing or wrong secret.
     for request in [
         client.get(format!("{base}/health")),
         client
-            .get(format!("{base}/next?wait=0"))
-            .header("x-bridge-secret", "wrong"),
+            .get(format!("{base}/health"))
+            .header("authorization", "Bearer wrong"),
         client
-            .post(format!("{base}/switches"))
-            .header("x-bridge-secret", "wrong")
-            .json(&json!({"switches": []})),
+            .post(format!("{base}/mcp"))
+            .header("accept", "application/json, text/event-stream")
+            .json(&json!({
+                "jsonrpc": "2.0", "id": 1, "method": "initialize",
+                "params": {"protocolVersion": "2025-03-26", "capabilities": {},
+                           "clientInfo": {"name": "t", "version": "1"}}
+            })),
     ] {
+        let response = request.send().await.unwrap();
+        assert_eq!(response.status(), reqwest::StatusCode::UNAUTHORIZED);
         assert_eq!(
-            request.send().await.unwrap().status(),
-            reqwest::StatusCode::UNAUTHORIZED
+            response
+                .headers()
+                .get("www-authenticate")
+                .and_then(|value| value.to_str().ok()),
+            Some("Bearer")
         );
     }
 
-    let (session, version) = mcp_session(&client, &base).await;
-
-    // Fail closed: no switch reported yet, so no Tools are listed.
-    assert!(list_names(&client, &base, &session, &version)
-        .await
-        .is_empty());
-
-    // One switch on lists exactly the Tools it covers.
-    report_switches(&client, &base, &secret.value, &["react"]).await;
-    assert_eq!(
-        list_names(&client, &base, &session, &version).await,
-        ["discord_react", "discord_mark_read"]
-    );
-
     let health: Value = client
         .get(format!("{base}/health"))
-        .header("x-bridge-secret", &secret.value)
+        .header("authorization", format!("Bearer {API_KEY}"))
         .send()
         .await
         .unwrap()
         .json()
         .await
         .unwrap();
-    assert_eq!(health["plugin"], true);
-    assert_eq!(health["switches"], json!(["react"]));
+    assert_eq!(health["ok"], true);
+    assert_eq!(health["keys"], 1);
+    assert_eq!(health["tools"], 19);
+}
 
-    // A Tool whose switch is off answers PROTOCOL's refusal, with no code.
-    let off = call(
-        &client,
-        &base,
-        &session,
-        &version,
-        "discord_get_messages",
-        json!({"channel_id": "123"}),
-    )
-    .await;
-    assert_eq!(off["result"]["isError"], true, "{off}");
+#[tokio::test]
+async fn tools_list_the_namespaces_and_a_call_relays_through_the_chain() {
+    let (base, state) = start().await;
+    let client = reqwest::Client::new();
+    let (session, version) = mcp_session(&client, &base).await;
+
     assert_eq!(
-        off["result"]["content"][0]["text"],
-        r#"{"error":"tool discord_get_messages is switched off in the Sunbird plugin settings (switch: read_messages)"}"#
+        list_names(&client, &base, &session, &version).await,
+        sunbird_mcp::tools::TOOL_NAMES
     );
 
-    report_switches(&client, &base, &secret.value, &sunbird_mcp::tools::SWITCHES).await;
-    assert_eq!(
-        list_names(&client, &base, &session, &version).await.len(),
-        sunbird_mcp::tools::MAP.len()
-    );
-
-    let plugin = tokio::spawn(fake_plugin(base.clone(), secret.value.clone()));
+    let chain = state.chain.clone();
+    let plugin = tokio::spawn(async move {
+        loop {
+            if let Some(op) = chain.poll().await {
+                assert_eq!(op.tool, "discord");
+                assert_eq!(op.op, "call");
+                assert_eq!(op.args["path"], "discord.get");
+                assert_eq!(op.args["args"], json!(["/users/@me"]));
+                chain
+                    .complete(OpResult {
+                        id: op.id,
+                        ok: true,
+                        value: Some(json!({"status": 200, "ok": true, "body": {"id": "7"}})),
+                        error: None,
+                    })
+                    .await;
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    });
 
     let called = call(
         &client,
         &base,
         &session,
         &version,
-        "discord_get_messages",
-        json!({"channel_id": "123", "limit": 10}),
+        "discord",
+        json!({"method": "get", "path": "/users/@me"}),
     )
     .await;
-    plugin.abort();
+    plugin.await.unwrap();
 
     assert_eq!(called["result"]["isError"], false, "{called}");
     let text = called["result"]["content"][0]["text"].as_str().unwrap();
     let answer: Value = serde_json::from_str(text).expect("a JSON answer");
     assert_eq!(
         answer,
-        json!({
-            "rows": [{
-                "id": "42",
-                "author": {"id": "7", "username": "tester", "global_name": "Sunbird MCP"},
-                "content": "hello from fake discord",
-                "timestamp": "2026-11-28T10:00:00.000000+00:00",
-                "edited_timestamp": null,
-                "reply_to": null,
-                "attachments": [],
-                "reactions": [],
-            }],
-            "more": null,
-        })
+        json!({"status": 200, "ok": true, "body": {"id": "7"}})
     );
 }
 
 #[tokio::test]
-async fn a_ui_tool_without_a_ui_map_entry_says_so() {
-    let dir = tempfile::tempdir().unwrap();
-    let (addr, secret) = sunbird_mcp::server::start(0, dir.path().to_path_buf())
-        .await
-        .expect("server starts");
-    let base = format!("http://{addr}");
+async fn invalid_arguments_are_tool_errors_and_unknown_tools_are_jsonrpc_errors() {
+    let (base, _state) = start().await;
     let client = reqwest::Client::new();
-    report_switches(&client, &base, &secret.value, &sunbird_mcp::tools::SWITCHES).await;
     let (session, version) = mcp_session(&client, &base).await;
 
-    let called = call(
+    let bad = call(
         &client,
         &base,
         &session,
         &version,
-        "discord_set_presence",
-        json!({}),
+        "discord",
+        json!({"method": "get"}),
     )
     .await;
+    assert_eq!(bad["result"]["isError"], true, "{bad}");
+    assert!(bad["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap()
+        .contains("path"));
 
-    assert_eq!(called["result"]["isError"], true, "{called}");
-    assert_eq!(
-        called["result"]["content"][0]["text"],
-        r#"{"error": "no UI map entry for discord_set_presence; run the probe and fill ui.json"}"#
-    );
+    let unknown = call(&client, &base, &session, &version, "nope", json!({})).await;
+    assert!(unknown["error"]["message"]
+        .as_str()
+        .unwrap()
+        .contains("unknown tool: nope"));
 }

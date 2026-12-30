@@ -1,21 +1,18 @@
-// The Ops the plugin implements: one Discord call as the user, the client's view tree, or an eval.
-// Shapes are PROTOCOL.md's; the bridge does the whitelisting.
+// The Ops the plugin implements: one call into the `phoenix` JS API, or an eval.
+// The bridge owns the Tool registry and validates every path before it builds an Op.
+import {
+  base64Encode,
+  decodeByteMarkers,
+  encodeValue,
+  jsonSafe,
+} from "./bytes";
 
 // `phoenix` must stay in scope for the eval'd code, and the bundle itself has it only as the
-// Function("phoenix", source) parameter, so pass it in rather than relying on a global.
+// Function("phoenix", code) parameter, so pass it in rather than relying on a global.
 const evaluate = new Function("phoenix", "code", "return eval(code)") as (
   phoenix: Phoenix.Api,
   code: string,
 ) => unknown;
-
-function jsonSafe(value: unknown): unknown {
-  try {
-    const json = JSON.stringify(value);
-    return json === undefined ? String(value) : JSON.parse(json);
-  } catch {
-    return String(value);
-  }
-}
 
 function bodyOf(res: Phoenix.FetchResponse): unknown {
   const text = res.text();
@@ -27,13 +24,23 @@ function bodyOf(res: Phoenix.FetchResponse): unknown {
   }
 }
 
-type TreeNode = Pick<Phoenix.NodeInfo, "id" | "kind" | "accessibilityId" | "parent" | "children">;
+function isFetchResponse(value: unknown): value is Phoenix.FetchResponse {
+  if (value === null || typeof value !== "object") return false;
+  const record = value as Record<string, unknown>;
+  return (
+    typeof record.status === "number" &&
+    typeof record.ok === "boolean" &&
+    typeof record.text === "function" &&
+    typeof record.json === "function" &&
+    typeof record.bytes === "function"
+  );
+}
 
-function tree(from?: number | null, depth?: number): TreeNode[] {
+function tree(from?: number | null, depth?: number): unknown[] {
   const root = from === undefined || from === null ? phoenix.ui.root() : from;
-  // shortcut: depth defaults to 4 and caps at 10; raise both if a Tool needs the whole tree
-  const max = Math.min(depth === undefined ? 4 : depth, 10);
-  const nodes: TreeNode[] = [];
+  // shortcut: depth defaults to 4 and caps at 10; use eval for the whole tree
+  const max = Math.min(depth === undefined || depth === null ? 4 : depth, 10);
+  const nodes: unknown[] = [];
   const walk = (id: number, level: number) => {
     const node = phoenix.ui.node(id);
     if (!node) return;
@@ -45,25 +52,51 @@ function tree(from?: number | null, depth?: number): TreeNode[] {
   return nodes;
 }
 
+function target(path: string): { owner: unknown; fn: (...args: any[]) => unknown } {
+  if (path === "ui.tree") {
+    return {
+      owner: null,
+      fn: (from?: number | null, depth?: number) => tree(from, depth),
+    };
+  }
+  const parts = path.split(".");
+  let owner: any = phoenix;
+  for (let i = 0; i < parts.length - 1; i++) {
+    owner = owner?.[parts[i]];
+    if (owner === undefined || owner === null) {
+      throw new Error(`phoenix.${path} is not available`);
+    }
+  }
+  const fn = owner[parts[parts.length - 1]];
+  if (typeof fn !== "function") {
+    throw new Error(`phoenix.${path} is not available`);
+  }
+  return { owner, fn };
+}
+
+async function call(path: string, rawArgs: unknown, responseMode?: unknown): Promise<unknown> {
+  const args = decodeByteMarkers(rawArgs ?? []);
+  const { owner, fn } = target(path);
+  const value = await fn.apply(owner, args as unknown[]);
+  if (isFetchResponse(value)) {
+    if (responseMode === "base64") {
+      return { status: value.status, ok: value.ok, bytes_base64: base64Encode(value.bytes()) };
+    }
+    if (responseMode === "text") {
+      return { status: value.status, ok: value.ok, text: value.text() };
+    }
+    return { status: value.status, ok: value.ok, body: bodyOf(value) };
+  }
+  return encodeValue(value);
+}
+
 export async function run(op: string, args: any): Promise<unknown> {
   switch (op) {
-    case "http": {
-      const res = await phoenix.discord.request(args.path, { method: args.method, body: args.body });
-      return { status: res.status, body: bodyOf(res) };
-    }
-    case "ui.find":
-      return phoenix.ui.find(args.match);
-    case "ui.node":
-      return phoenix.ui.node(args.id);
-    case "ui.tree":
-      return tree(args.from, args.depth);
-    case "ui.dispatch":
-      return phoenix.ui.dispatch(args.node, args.event, args.payload);
-    case "ui.patchProps":
-      return Boolean(phoenix.ui.patchProps(args.match, args.patch));
-    case "discord_eval": // PROTOCOL.md's op name; `eval` kept as the short form
+    case "call":
+      return call(String(args.path), args.args, args.response);
     case "eval":
-      return jsonSafe(await evaluate(phoenix, args.code));
+    case "discord_eval": // earlier name, kept for eval Ops queued across a plugin reload
+      return encodeValue(await evaluate(phoenix, args.code));
   }
   throw new Error(`unknown op ${op}`);
 }

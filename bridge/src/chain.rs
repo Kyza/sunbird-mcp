@@ -1,5 +1,12 @@
+//! The Op queue between the MCP side and the JS plugin.
+//!
+//! The native bridge cannot call into QuickJS directly; the plugin polls [`Chain::poll`] through
+//! `phoenix.native.call` and posts each answer back through `sunbird_mcp_result`. One Op is in
+//! flight at a time.
+
 use std::{
     collections::{HashMap, VecDeque},
+    sync::atomic::{AtomicU64, Ordering},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
@@ -7,23 +14,27 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio::sync::{oneshot, Mutex, Notify};
 
-/// How long a tool call waits for the plugin before giving up.
-pub const CALL_TIMEOUT: Duration = Duration::from_secs(15);
+/// How long a Tool call waits for the plugin before giving up.
+pub const CALL_TIMEOUT: Duration = Duration::from_secs(30);
 
-pub const NO_PLUGIN: &str =
-    "no Sunbird plugin answered within 15s; check that Discord and Sunbird are running and the sunbird-mcp plugin is enabled";
+/// The error a Tool call gets when the plugin did not answer within its timeout.
+pub fn no_plugin(timeout: Duration) -> String {
+    format!(
+        "no Sunbird plugin answered within {}s; check that Discord and Sunbird are running and the sunbird-mcp plugin is enabled",
+        timeout.as_secs()
+    )
+}
 
-/// One execution primitive, as it travels over the chain.
+/// One execution primitive, as it travels to the plugin over the native call interface.
 #[derive(Clone, Debug, Serialize)]
 pub struct Op {
     pub id: String,
     pub tool: String,
-    pub switch: String,
     pub op: String,
     pub args: Value,
 }
 
-/// The plugin's POST /result body.
+/// The plugin's `sunbird_mcp_result` body.
 #[derive(Debug, Deserialize)]
 pub struct OpResult {
     pub id: String,
@@ -48,22 +59,10 @@ struct Inner {
 }
 
 impl Chain {
-    /// Queue an Op and wait up to [`CALL_TIMEOUT`] for its result.
+    /// Queues an Op and waits up to `timeout` for its result.
     pub async fn call(
         &self,
         tool: &str,
-        switch: &str,
-        op: &str,
-        args: Value,
-    ) -> Result<Value, String> {
-        self.call_timeout(tool, switch, op, args, CALL_TIMEOUT)
-            .await
-    }
-
-    async fn call_timeout(
-        &self,
-        tool: &str,
-        switch: &str,
         op: &str,
         args: Value,
         timeout: Duration,
@@ -76,7 +75,6 @@ impl Chain {
             inner.queue.push_back(Op {
                 id: id.clone(),
                 tool: tool.to_string(),
-                switch: switch.to_string(),
                 op: op.to_string(),
                 args,
             });
@@ -88,7 +86,7 @@ impl Chain {
             Ok(Err(_)) => Err("bridge dropped the request".into()),
             Err(_) => {
                 self.abandon(&id).await;
-                Err(NO_PLUGIN.into())
+                Err(no_plugin(timeout))
             }
         }
     }
@@ -104,21 +102,8 @@ impl Chain {
         self.notify.notify_one();
     }
 
-    /// Pick up one Op, holding until `wait` expires. None means "nothing".
-    pub async fn next(&self, wait: Duration) -> Option<Op> {
-        let deadline = tokio::time::Instant::now() + wait;
-        loop {
-            if let Some(op) = self.take().await {
-                return Some(op);
-            }
-            match tokio::time::timeout_at(deadline, self.notify.notified()).await {
-                Ok(()) => continue,
-                Err(_) => return self.take().await,
-            }
-        }
-    }
-
-    async fn take(&self) -> Option<Op> {
+    /// Returns the next Op for the plugin, without waiting. Only one Op is delivered at a time.
+    pub async fn poll(&self) -> Option<Op> {
         let mut inner = self.inner.lock().await;
         if inner.in_flight.is_some() {
             return None;
@@ -128,7 +113,7 @@ impl Chain {
         Some(op)
     }
 
-    /// Deliver a plugin result for the Op with this id.
+    /// Delivers a plugin result for the Op with this id.
     pub async fn complete(&self, result: OpResult) {
         let mut inner = self.inner.lock().await;
         if inner.in_flight.as_deref() == Some(result.id.as_str()) {
@@ -150,7 +135,6 @@ impl Chain {
 }
 
 fn new_id() -> String {
-    use std::sync::atomic::{AtomicU64, Ordering};
     static NEXT: AtomicU64 = AtomicU64::new(1);
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -164,43 +148,37 @@ mod tests {
     use super::*;
     use serde_json::json;
     use std::sync::Arc;
-    use std::time::Instant;
 
     #[tokio::test]
-    async fn next_gives_nothing_when_no_op_arrives() {
+    async fn next_gives_nothing_when_no_op_is_queued() {
         let chain = Chain::default();
-        let started = Instant::now();
-        assert!(chain.next(Duration::from_millis(80)).await.is_none());
-        assert!(started.elapsed() >= Duration::from_millis(80));
+        assert!(chain.poll().await.is_none());
     }
 
     #[tokio::test]
-    async fn held_next_is_woken_by_a_queued_op() {
+    async fn a_polled_op_is_answered_through_complete() {
         let chain = Arc::new(Chain::default());
         let waiting = {
-            let chain = chain.clone();
-            tokio::spawn(async move { chain.next(Duration::from_secs(2)).await })
-        };
-        tokio::time::sleep(Duration::from_millis(20)).await;
-        let answer = {
             let chain = chain.clone();
             tokio::spawn(async move {
                 chain
                     .call(
-                        "discord_send_message",
-                        "send",
-                        "http",
-                        json!({"method": "POST"}),
+                        "discord",
+                        "call",
+                        json!({"path": "discord.get", "args": ["/users/@me"]}),
+                        Duration::from_secs(2),
                     )
                     .await
             })
         };
-
-        let op = waiting.await.unwrap().expect("held /next must see the op");
-        assert_eq!(op.tool, "discord_send_message");
-        assert_eq!(op.switch, "send");
-        assert_eq!(op.op, "http");
-        assert_eq!(op.args, json!({"method": "POST"}));
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        let op = chain.poll().await.expect("the queued op");
+        assert_eq!(op.tool, "discord");
+        assert_eq!(op.op, "call");
+        assert_eq!(
+            op.args,
+            json!({"path": "discord.get", "args": ["/users/@me"]})
+        );
 
         chain
             .complete(OpResult {
@@ -211,7 +189,7 @@ mod tests {
             })
             .await;
         assert_eq!(
-            answer.await.unwrap().unwrap(),
+            waiting.await.unwrap().unwrap(),
             json!({"status": 200, "body": "{}"})
         );
     }
@@ -221,15 +199,25 @@ mod tests {
         let chain = Arc::new(Chain::default());
         let one = {
             let chain = chain.clone();
-            tokio::spawn(async move { chain.call("a", "react", "http", json!({})).await })
+            tokio::spawn(async move {
+                chain
+                    .call("a", "call", json!({}), Duration::from_secs(2))
+                    .await
+            })
         };
         let two = {
             let chain = chain.clone();
-            tokio::spawn(async move { chain.call("b", "send", "http", json!({})).await })
+            tokio::spawn(async move {
+                chain
+                    .call("b", "call", json!({}), Duration::from_secs(2))
+                    .await
+            })
         };
+        tokio::time::sleep(Duration::from_millis(20)).await;
 
-        let first = chain.next(Duration::from_secs(1)).await.expect("first op");
-        assert!(chain.next(Duration::from_millis(50)).await.is_none());
+        let first = chain.poll().await.expect("first op");
+        assert!(chain.poll().await.is_none(), "second op waits its turn");
+
         chain
             .complete(OpResult {
                 id: first.id.clone(),
@@ -239,7 +227,7 @@ mod tests {
             })
             .await;
 
-        let second = chain.next(Duration::from_secs(1)).await.expect("second op");
+        let second = chain.poll().await.expect("second op");
         assert_ne!(first.id, second.id);
         chain
             .complete(OpResult {
@@ -258,13 +246,7 @@ mod tests {
     async fn a_call_with_no_plugin_fails_with_an_explanation() {
         let chain = Chain::default();
         let error = chain
-            .call_timeout(
-                "discord_get_guilds",
-                "read_guilds",
-                "http",
-                json!({}),
-                Duration::from_millis(50),
-            )
+            .call("discord", "call", json!({}), Duration::from_millis(50))
             .await
             .unwrap_err();
         assert!(
@@ -280,25 +262,21 @@ mod tests {
             let chain = chain.clone();
             tokio::spawn(async move {
                 chain
-                    .call("discord_eval", "eval", "discord_eval", json!({}))
+                    .call("eval", "eval", json!({}), Duration::from_secs(2))
                     .await
             })
         };
-        let op = chain.next(Duration::from_secs(1)).await.expect("op");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        let op = chain.poll().await.expect("op");
         chain
             .complete(OpResult {
                 id: op.id,
                 ok: false,
                 value: None,
-                error: Some(
-                    "tool discord_eval is switched off in the Sunbird plugin settings".into(),
-                ),
+                error: Some("boom".into()),
             })
             .await;
-        assert_eq!(
-            answer.await.unwrap().unwrap_err(),
-            "tool discord_eval is switched off in the Sunbird plugin settings"
-        );
+        assert_eq!(answer.await.unwrap().unwrap_err(), "boom");
     }
 
     #[tokio::test]

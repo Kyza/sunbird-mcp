@@ -1,46 +1,60 @@
 # Working on sunbird-mcp
 
 Discord control for an agent running on the same desktop, through a Sunbird
-(Phoenix) plugin and a local bridge. No bot token, no OAuth: every Discord
+(Phoenix) plugin and a native library loaded into Discord. No bot token, no OAuth: every Discord
 call runs as the signed-in user's own session.
 
 ## Core Flow
 
-One Tool call: the bridge receives it over MCP, queues an Op, and the plugin -
-holding `/next` open - executes the Op with `phoenix`, then posts `/result`.
-The bridge projects the answer and returns it. Every Tool belongs to exactly
-one Switch, and both halves refuse a switched-off Tool. That chain is the
+An MCP client connects to `http://127.0.0.1:8787/mcp` with `Authorization: Bearer <API key>`.
+The native bridge (a Rust cdylib loaded by the JS plugin with `phoenix.native.load(url, sha256)`)
+verifies the key against SHA-256 verifiers supplied by the plugin, turns the Tool call into an Op,
+and queues it. The plugin polls `sunbird_mcp_next` through `phoenix.native.call`, executes the
+`phoenix.<path>` call (or `eval`), and posts the answer with `sunbird_mcp_result`. That chain is the
 only path to Discord; never add another.
+
+Raw API keys live only in the plugin (system keychain through `phoenix.secrets`, falling back to
+`phoenix.storage`). The bridge only ever receives `{name, verifier}` where `verifier` is the
+lowercase hex SHA-256 of the key. There is no separate bridge process, no `X-Bridge-Secret`, and no
+plugin-to-bridge secret file.
 
 ## Workspace Overview
 
 A Rust workspace (`bridge`) plus a TypeScript plugin:
 
-- `bridge/src/server.rs`: the MCP server (axum + rmcp) on loopback; the plugin
-  endpoints `/next`, `/result`, `/switches`, `/health`; secret auth; Switch
-  gating; Tool dispatch and detail wrapping.
-- `bridge/src/chain.rs`: the queue between Tool calls and the plugin - one Op
-  in flight, a 15 s call timeout, and the `NO_PLUGIN` error.
-- `bridge/src/tools.rs`: the Tool→Switch map (`MAP`), `SWITCHES`, the JSON
-  schemas and Tool→Op construction. `MAP` order is `tools/list` order.
-- `bridge/src/project.rs`: the whitelist - what a plural Row may carry, the
-  small objects writes answer, and Discord error shaping.
-- `bridge/src/ui.rs`: the `ui.json` lookup for client-side Tools. A missing
-  entry is an error, never a guessed node id.
-- `bridge/src/secret.rs`: the shared secret (0600, constant-time compare).
-- `bridge/src/main.rs`: entry point; `--port`, prints the secret once.
-- `plugin/src/chain.ts`: the held-request loop, the 3-failure stop, the 401
-  stop, Reconnect re-arming, and the bounded log lines.
-- `plugin/src/ops.ts`: the Op executors - `http` via `phoenix.discord.request`,
-  the `ui.*` ops, and `eval`.
-- `plugin/src/settings.ts`: the ten Switch settings, the secret setting and
-  Reconnect.
-- `plugin/src/index.ts`: entry.
+- `bridge/src/lib.rs`: library entry; exports the modules that make the cdylib.
+- `bridge/src/native.rs`: the Sunbird native ABI exports (`sunbird_native_init`,
+  `sunbird_native_unload`, `sunbird_mcp_start`, `sunbird_mcp_set_keys`, `sunbird_mcp_next`,
+  `sunbird_mcp_result`, `sunbird_mcp_status`, `sunbird_mcp_stop`), the global `SERVER` handle,
+  and the tokio runtime around the HTTP server.
+- `bridge/src/server.rs`: the axum MCP server (`/mcp` through rmcp Streamable HTTP,
+  `/health`), the Bearer-key middleware, the `Handler` and `run_tool`.
+- `bridge/src/tools.rs`: the Tool registry. One MCP Tool per Sunbird namespace
+  (`discord`, `ui`, `messages`, `gateway`, `commands`, `settings`, `storage`, `secrets`, `stores`,
+  `themes`, `spotify`, `fonts`, `files`, `native`, `bridge`, `log`, `phoenix`, `fetch`, `eval`),
+  the method enums, argument validation, JSON Schemas, Op construction, timeouts and the reserved
+  `sunbird-mcp-` prefix check.
+- `bridge/src/auth.rs`: SHA-256 verifiers, `KeyVerifier`, constant-time compare, `verify`.
+- `bridge/src/chain.rs`: the Op queue (`call`, `poll`, `complete`), one Op in flight, timeouts.
+- `bridge/tests/acceptance.rs`: HTTP tests of auth, `tools/list`, `tools/call` and errors with a
+  fake plugin polling the chain.
+- `plugin/src/index.ts`: entry; loads keys, sets up settings and the Op loop.
+- `plugin/src/keys.ts`: named API keys, keychain/fallback storage, SHA-256 verifiers, masking.
+- `plugin/src/bridge.ts`: loads the native library, starts/restarts the server, polls Ops and
+  delivers results; logs Op name/path only.
+- `plugin/src/ops.ts`: executes `call` (dot-path into `phoenix`, byte-marker decoding,
+  FetchResponse handling, value encoding) and `eval`.
+- `plugin/src/bytes.ts`: base64/hex helpers, `decodeByteMarkers`, `encodeValue`, `jsonSafe`.
+- `plugin/src/settings.ts`: settings rows (key name, Generate API key, Show API keys, Restart
+  bridge) and the API key page.
+- `plugin/src/phoenix.d.ts`: references `reference/phoenix.d.ts` (Sunbird v0.8.9 types).
+- `plugin/test/fake.mjs` and `plugin/test/plugin.test.mjs`: the bundle run as
+  `Function("phoenix", source)` against a fake `phoenix` (including a fake native bridge).
+- `scripts/native-smoke.py` / `scripts/smoke.sh`: loads the real cdylib through the native ABI with
+  Python ctypes, acts as the JS plugin, and drives the real MCP server over HTTP.
 
-Layering: the plugin executes Ops; the bridge owns Tool logic, the whitelist
-and the Tool→switch map. Put a rule where it can be tested without the other
-half - but the plugin keeps enforcing its own Switch check: authority never
-moves out of the plugin.
+Layering: the plugin executes Ops and holds the raw keys; the bridge owns the MCP server, the auth
+check, the Tool registry and validation. Put a rule where it can be tested without the other half.
 
 ## Language and Formatting
 
@@ -52,7 +66,7 @@ moves out of the plugin.
   `Function("phoenix", source)`. Never import it, never shadow it.
 
 Style authority is the [Google Rust Style
-Guide](https://google.github.io/styleguide/rustguide.html), except where this
+Guide](https://github.com/google/rustguide), except where this
 file says otherwise. The rules that matter most here:
 
 - No glob imports of our own crates, and define no preludes.
@@ -72,7 +86,7 @@ file says otherwise. The rules that matter most here:
 - Implement standard traits rather than inventing methods that mirror them.
 - `expect` over `unwrap`, with a message that states the invariant.
 - No `unsafe` unless there is no safe way, with a `SAFETY:` comment and a
-  justification.
+  justification. (`bridge/src/native.rs`'s FFI boundary is the justified case.)
 - Avoid abbreviations.
 
 ## Code Guidelines
@@ -109,42 +123,57 @@ Write code for the engineer who has to change it next.
 ## Bridge
 
 - Loopback only: bind `127.0.0.1`, never a wider address.
-- Every plugin-facing endpoint checks the secret in constant time. A wrong or
-  missing secret is `401`, and the plugin stops retrying on it.
-- Fail closed: a Switch nobody reported is off, and the newest report wins,
-  including an empty one.
+- Every `/mcp` and `/health` request needs `Authorization: Bearer <key>`; the
+  key is hashed with SHA-256 and compared in constant time against every
+  registered verifier. Missing/unknown key is `401` with
+  `WWW-Authenticate: Bearer`. No keys means fail closed.
+- The bridge must never receive or store raw API keys; only verifiers.
 - One Op in flight at a time; a second call waits its turn in the queue.
-- Discord's status is the only status: a non-2xx answer becomes
-  `{"error": ..., "code": ...}`, never a silent success.
-- Tool names, Switches and the whitelist live here and nowhere else.
+- The bridge is the Tool registry: names, method enums, argument validation,
+  timeouts and the reserved `sunbird-mcp-` prefix live here and nowhere else.
+- Errors from the plugin become MCP Tool errors (never a silent success);
+  invalid Tool arguments become Tool errors naming the argument; an unknown
+  Tool is a JSON-RPC invalid-params error.
+- The native ABI in `PROTOCOL.md` is the contract; all exports reply once with
+  JSON and never unwind across the FFI boundary.
 
 ## Plugin
 
-- The chain is the only way in: the host has no timers, so a dead chain stays
-  dead until someone presses Reconnect.
-- Exactly one chain runs at a time, and a held `/next` stays under Sunbird's
-  15 s stall limit (hold 10 s).
-- Deny by default: `settings[sw] === true` is the only yes; an unknown or
-  missing Switch is a no.
-- Configured paths and ids reach a command as positional arguments to a fixed
-  script - never interpolated into shell source.
-- The log is bounded: one line per direction, args cut at 240 characters,
-  answers as byte counts, and never a message body or the secret.
-- Ops are implemented here; Tools are defined in the bridge. A new Tool means
-  `tools.rs` (schema + Op) and, when it needs a new primitive, `ops.ts`.
+- The plugin is the only holder of raw API keys. Generate keys with
+  `phoenix.randomBytes` when available, store them through `phoenix.secrets`
+  when it works, and fall back to `phoenix.storage` with a warning.
+- Only send SHA-256 verifiers to the native bridge (`sunbird_mcp_start`,
+  `sunbird_mcp_set_keys`). Never pass raw keys to native code.
+- The Op loop is the only way in: poll `sunbird_mcp_next`, execute, post
+  `sunbird_mcp_result`. Use `phoenix.sleep(20)` between empty polls; there are
+  no JS timers.
+- The log is bounded: one line per direction with the Tool, Op name and
+  `phoenix` path; answers as byte counts. Never log an API key, a message body,
+  full arguments, or a whole Discord object.
+- Bytes cross JSON as `{"$bytes_base64": "..."}`; decode markers before calling
+  `phoenix`, and encode `Uint8Array` results back the same way. Functions
+  (Removers/handles) become `true`; `undefined` becomes `null`.
+- `FetchResponse` answers `{status, ok, body}` by default, or `text`/`base64`
+  when the Op asks for it. Sunbird does not add `Content-Type` for
+  `Uint8Array` bodies, so multipart callers set it in `init.headers`.
+- Sunbird manifest permissions are `hooks files native`; `hooks` implies
+  discord/http/messages/gateway, while `files` and `native` are separate.
 
 ## Protocol
 
 `PROTOCOL.md` is the wire contract between the halves; `GLOSSARY.md` fixes the
-words (Plugin, Bundle, Bridge, Chain, Op, Tool, Row, Switch). Neither side
-invents a field the other does not send, and a protocol change lands in the
-document, both implementations and their tests in the same commit.
+words (Plugin, Bundle, Bridge, Native call, Op, Tool, API key, Verifier,
+Keychain, Reserved prefix, Response mode, Eval). Neither side invents a field
+the other does not send, and a protocol change lands in the document, both
+implementations and their tests in the same commit.
 
 ## Security
 
-- `eval` bypasses every other Switch by design. It stays off unless the user
-  turns it on, and its description says exactly what it is.
-- The secret never enters a log line, an argv list or an MCP answer.
+- `eval` runs arbitrary JS with the plugin's permissions; its description says
+  exactly what it is. It is the escape hatch for callbacks/hooks/UI chrome.
+- API keys never enter a log line, an Op's log line, or the native ABI (only
+  their SHA-256 verifiers cross into native).
+- Unauthorized callers get `401` before `tools/list` or any Tool runs.
 - Never log a message body, a token or a whole Discord object.
 - The bridge holds no Discord credential of its own; it only reaches Discord
   through the plugin's session.
@@ -153,8 +182,7 @@ document, both implementations and their tests in the same commit.
 
 Before any publish or submit step:
 
-1. Run the Omarchy verification gates in this file (the marketplace mirrors
-   the plugin loader's checks).
+1. Run the verification gates in this file.
 2. Read and apply the marketplace's Automated Security Baseline
    ([`SECURITY.md`](https://github.com/omacom/omarchy-plugin-marketplace/blob/main/SECURITY.md))
    and its finding catalogue
@@ -176,10 +204,17 @@ Submission mechanics live in the marketplace
   **and** PUT it. A bare `reload`, `enable` or `disable` re-executes the
   stored source, never the file on disk; only a PUT (or re-picking the file)
   replaces it.
-- One synchronous JS task is cut off after 1-2 s. An `await` on real IO (a
-  fetch to a refused port) or `phoenix.sleep(ms)` resets the budget, so long
-  work is chunked and retries are paced with sleep. `phoenix.sleep` takes
-  milliseconds (max one hour) - it is the host's only timer.
+- The native library is cached by SHA-256 at
+  `~/.local/share/discord-phoenix/sunbird/native/<sha256>.so`; put the built
+  `target/release/libsunbird_mcp.so` there (mode 0600) with the same SHA-256
+  that `plugin/build.mjs` baked into the bundle, or host it at the
+  `SUNBIRD_MCP_NATIVE_URL` HTTPS address.
+- Stop any old standalone `sunbird-mcp` process before loading the plugin:
+  the native server binds `127.0.0.1:8787`.
+- One synchronous JS task is cut off after 1-2 s. `await` on real IO or
+  `phoenix.sleep(ms)` resets the budget, so long work is chunked and retries
+  are paced with sleep. `phoenix.sleep` takes milliseconds (max one hour) -
+  it is the host's only timer.
 - `GET /logs` is an in-memory ring that chatty plugins and the shader
   background push out fast: read it right after the action, or log to a file.
 
@@ -191,18 +226,17 @@ A change is finished when these run clean, in this order:
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
-./scripts/smoke.sh                       # bridge alone, curl
+cargo build --release -p sunbird-mcp
 cd plugin && npm run typecheck && npm run build && npm test && cd ..
-node scripts/e2e.mjs plugin/sunbird-mcp.js   # both halves; needs the bridge running
+./scripts/smoke.sh
 ```
 
 - `--all-targets` is not optional.
 - A warning fails the gate. No `#[allow]` without a stated reason.
 - Run the set before the first edit as well as after the last.
 - The artifact is committed: after touching `plugin/src`, rebuild and commit
-  `plugin/sunbird-mcp.js` with the sources.
-- Quote the command and its real output in the turn report. A check that did
-  not run is never reported as passing.
+  `plugin/sunbird-mcp.js` with the sources (its hash depends on the built
+  cdylib, so build the release library before `npm run build`).
 
 ## Bugs
 

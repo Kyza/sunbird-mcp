@@ -1,54 +1,116 @@
-use std::{collections::BTreeSet, sync::Arc};
+//! The MCP Tool registry.
+//!
+//! One Tool per Sunbird `phoenix` namespace. Each Tool takes a `method` field (except the
+//! single-function `fetch` and `eval` Tools) plus the named arguments of that JS API method.
+//! Callback/hook registration and UI chrome are deliberately absent; `eval` is the escape hatch.
+
+use std::{sync::Arc, time::Duration};
 
 use rmcp::model::{JsonObject, Tool, ToolAnnotations};
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 
-/// The Tool→switch map. One entry per Tool; the plugin gates on the name it receives.
-pub const MAP: [(&str, &str); 18] = [
-    ("discord_get_conversations", "read_channels"),
-    ("discord_get_guilds", "read_guilds"),
-    ("discord_get_channels", "read_channels"),
-    ("discord_get_messages", "read_messages"),
-    ("discord_search_messages", "read_messages"),
-    ("discord_get_user", "read_users"),
-    ("discord_get_guild", "read_guilds"),
-    ("discord_get_channel", "read_channels"),
-    ("discord_send_message", "send"),
-    ("discord_reply", "send"),
-    ("discord_edit_message", "edit"),
-    ("discord_delete_message", "delete"),
-    ("discord_react", "react"),
-    ("discord_mark_read", "react"),
-    ("discord_set_presence", "presence"),
-    ("discord_set_activity", "presence"),
-    ("discord_voice_state", "presence"),
-    ("discord_eval", "eval"),
-];
+use crate::chain::CALL_TIMEOUT;
 
-/// Every switch PROTOCOL names, in its order.
-pub const SWITCHES: [&str; 10] = [
-    "read_messages",
-    "read_channels",
-    "read_guilds",
-    "read_users",
-    "send",
-    "edit",
+/// Prefix reserved for the plugin's own API-key store, hidden from the `storage` and `secrets`
+/// Tools so a key cannot be read back through the mirrored API. `eval` still reaches everything.
+pub const RESERVED_PREFIX: &str = "sunbird-mcp-";
+
+const DISCORD_TIMEOUT: Duration = Duration::from_secs(60);
+const AUTHORIZE_TIMEOUT: Duration = Duration::from_secs(600);
+const FILES_TIMEOUT: Duration = Duration::from_secs(600);
+const NATIVE_LOAD_TIMEOUT: Duration = Duration::from_secs(120);
+
+const DISCORD_METHODS: [&str; 9] = [
+    "authorize",
+    "me",
+    "voice",
+    "request",
+    "get",
     "delete",
-    "react",
-    "presence",
-    "eval",
+    "post",
+    "put",
+    "patch",
+];
+const UI_METHODS: [&str; 8] = [
+    "root",
+    "node",
+    "find",
+    "findDown",
+    "dispatch",
+    "patchProps",
+    "update",
+    "tree",
+];
+const MESSAGES_METHODS: [&str; 3] = ["addLocal", "updateLocal", "deleteLocal"];
+const GATEWAY_METHODS: [&str; 2] = ["dispatch", "enqueue"];
+const COMMANDS_METHODS: [&str; 1] = ["list"];
+const SETTINGS_METHODS: [&str; 2] = ["requestRestart", "cancelRestart"];
+const STORAGE_METHODS: [&str; 4] = ["get", "set", "delete", "keys"];
+const SECRETS_METHODS: [&str; 3] = ["get", "set", "delete"];
+const STORES_METHODS: [&str; 1] = ["sql"];
+const THEMES_METHODS: [&str; 10] = [
+    "supported",
+    "list",
+    "apply",
+    "setCss",
+    "reload",
+    "quickCss",
+    "clear",
+    "openThemesDir",
+    "params",
+    "setParam",
+];
+const SPOTIFY_METHODS: [&str; 3] = [
+    "keepPlayingInVoice",
+    "keepActivityWhenIdle",
+    "freeListenAlong",
+];
+const FONTS_METHODS: [&str; 4] = ["supported", "list", "set", "clear"];
+const FILES_METHODS: [&str; 1] = ["saveAs"];
+const NATIVE_METHODS: [&str; 2] = ["load", "call"];
+const BRIDGE_METHODS: [&str; 1] = ["invoke"];
+const LOG_METHODS: [&str; 4] = ["debug", "info", "warn", "error"];
+const PHOENIX_METHODS: [&str; 4] = ["platform", "here", "randomBytes", "sleep"];
+
+/// Tool names, in `tools/list` order.
+pub const TOOL_NAMES: [&str; 19] = [
+    "discord", "ui", "messages", "gateway", "commands", "settings", "storage", "secrets", "stores",
+    "themes", "spotify", "fonts", "files", "native", "bridge", "log", "phoenix", "fetch", "eval",
 ];
 
-/// The switch a Tool belongs to, and the proof that the Tool exists.
-pub fn switch_of(tool: &str) -> Option<&'static str> {
-    MAP.iter()
-        .find(|(name, _)| *name == tool)
-        .map(|(_, switch)| *switch)
+#[derive(Debug)]
+pub struct OpSpec {
+    pub op: &'static str,
+    pub args: Value,
+    pub timeout: Duration,
 }
 
-pub enum OpSpec {
-    Chain { op: &'static str, args: Value },
-    Ui,
+pub fn count() -> usize {
+    TOOL_NAMES.len()
+}
+
+pub fn exists(name: &str) -> bool {
+    TOOL_NAMES.contains(&name)
+}
+
+fn string_prop(description: &str) -> Value {
+    json!({"type": "string", "description": description})
+}
+
+fn number_prop(description: &str) -> Value {
+    json!({"type": "number", "description": description})
+}
+
+fn any_prop(description: &str) -> Value {
+    json!({"description": description})
+}
+
+fn method_prop(methods: &[&str]) -> Value {
+    json!({"type": "string", "enum": methods, "description": "Method to call on the phoenix namespace"})
+}
+
+fn eval_schema_prop() -> Value {
+    json!({"type": "string", "description": "JavaScript to evaluate in the plugin, with `phoenix` in scope"})
 }
 
 fn schema(properties: Value, required: &[&str]) -> Arc<JsonObject> {
@@ -59,336 +121,918 @@ fn schema(properties: Value, required: &[&str]) -> Arc<JsonObject> {
     Arc::new(schema.as_object().cloned().unwrap_or_default())
 }
 
-fn snowflake() -> Value {
-    json!({"type": "string", "description": "Discord snowflake id"})
+fn response_prop() -> Value {
+    json!({
+        "type": "string",
+        "enum": ["json", "text", "base64"],
+        "description": "How to answer a FetchResponse: json (default: parsed JSON or text), text, or base64 of res.bytes()"
+    })
 }
 
-fn limit() -> Value {
-    json!({"type": "integer", "minimum": 1, "maximum": 100,
-           "description": "Rows to answer, at most 100"})
+fn init_prop() -> Value {
+    any_prop(
+        "Sunbird FetchInit object: {method?, headers?, body?, body_base64?}. A string or {$bytes_base64: string} body is sent as-is; a Uint8Array body needs headers for its Content-Type.",
+    )
 }
 
-/// Tools in `MAP` order. A plural Tool's schema also carries `limit` and `after`.
+/// Every Tool, in `TOOL_NAMES` order.
 pub fn all() -> Vec<Tool> {
     vec![
         Tool::new(
-            "discord_get_conversations",
-            "Get the signed-in user's DM and group-DM channels.",
-            schema(json!({"limit": limit(), "after": snowflake()}), &[]),
-        ),
-        Tool::new(
-            "discord_get_guilds",
-            "Get the guilds (servers) the signed-in user belongs to.",
-            schema(json!({"limit": limit(), "after": snowflake()}), &[]),
-        ),
-        Tool::new(
-            "discord_get_channels",
-            "Get the channels of a guild.",
-            schema(
-                json!({"guild_id": snowflake(), "limit": limit(), "after": snowflake()}),
-                &["guild_id"],
-            ),
-        ),
-        Tool::new(
-            "discord_get_messages",
-            "Get recent messages in a channel, newest first. Pass before to page backwards.",
+            "discord",
+            "Calls phoenix.discord.* as the signed-in user. Methods: authorize(options); me(); voice(action); request(path, init?); get(path, init?); delete(path, init?); post(path, body?, init?); put(path, body?, init?); patch(path, body?, init?). `init` is Sunbird's FetchInit {method?, headers?, body?, body_base64?}. Bytes are passed as {\"$bytes_base64\": \"...\"}. HTTP methods answer a FetchResponse as {status, ok, body} unless response is text or base64.",
             schema(
                 json!({
-                    "channel_id": snowflake(),
-                    "limit": limit(),
-                    "before": snowflake(),
-                    "after": snowflake(),
+                    "method": method_prop(&DISCORD_METHODS),
+                    "path": string_prop("Discord API-relative path, e.g. /channels/1/messages"),
+                    "body": any_prop("JSON value, string, or {\"$bytes_base64\": \"...\"} (post/put/patch)"),
+                    "body_base64": string_prop("Base64 bytes as the body (alternative to body)"),
+                    "init": init_prop(),
+                    "options": any_prop("authorize options: {clientId, redirectUri, scopes?, responseType?}"),
+                    "action": json!({"type": "string", "enum": ["toggleMute", "toggleDeafen", "leave"]}),
+                    "response": response_prop(),
                 }),
-                &["channel_id"],
+                &["method"],
             ),
         ),
         Tool::new(
-            "discord_search_messages",
-            "Search a guild's messages by content.",
+            "ui",
+            "Calls the raw phoenix.ui methods that read or drive the view tree: root(); node(id); find(match); findDown(root, match, maxDepth?); dispatch(node, event, payload?); patchProps(match, patch, options?); update(node, props); tree(from?, depth?) (MCP helper built from root/node). UI chrome methods (buttons, menus, pages, panels, notifications) are not mirrored; use eval for them.",
             schema(
                 json!({
-                    "guild_id": snowflake(),
-                    "content": {"type": "string"},
-                    "limit": limit(),
-                    "after": snowflake(),
+                    "method": method_prop(&UI_METHODS),
+                    "id": number_prop("Node id (node)"),
+                    "match": any_prop("NodeMatch (find, findDown, patchProps)"),
+                    "root": number_prop("Root node id (findDown)"),
+                    "maxDepth": number_prop("Maximum depth (findDown)"),
+                    "node": number_prop("Node id (dispatch, update)"),
+                    "event": string_prop("Event name (dispatch)"),
+                    "payload": any_prop("Event payload object (dispatch)"),
+                    "patch": any_prop("Props patch object (patchProps, update)"),
+                    "options": any_prop("PropPatchOptions (patchProps)"),
+                    "from": number_prop("Start node id (tree)"),
+                    "depth": number_prop("Maximum depth (tree)"),
                 }),
-                &["guild_id", "content"],
-            ),
-        ),
-        // discord_search_members was deleted, not fixed: GET /guilds/{id}/members/search answers 50001
-        // Missing Access for a user session (verified live on 000000000000000000), exactly like
-        // /guilds/{id}/members. Member data is only reachable through get_user and message authors.
-        Tool::new(
-            "discord_get_user",
-            "Get one user whole. Pass guild_id to include their member object there, if the session may read it.",
-            schema(json!({"user_id": snowflake(), "guild_id": snowflake()}), &["user_id"]),
-        ),
-        Tool::new(
-            "discord_get_guild",
-            "Get one guild whole, with member and presence counts.",
-            schema(json!({"guild_id": snowflake()}), &["guild_id"]),
-        ),
-        Tool::new(
-            "discord_get_channel",
-            "Get one channel whole.",
-            schema(json!({"channel_id": snowflake()}), &["channel_id"]),
-        ),
-        Tool::new(
-            "discord_send_message",
-            "Send a message to a channel as the signed-in user.",
-            schema(
-                json!({"channel_id": snowflake(), "content": {"type": "string"}}),
-                &["channel_id", "content"],
+                &["method"],
             ),
         ),
         Tool::new(
-            "discord_reply",
-            "Reply to a message in a channel as the signed-in user.",
+            "messages",
+            "Calls phoenix.messages.* local-message methods: addLocal(channelId, content, options?); updateLocal(message); deleteLocal(channelId, id). These show messages only on this device. Callback registration (onSend, onEmojiPick, onStickerPick) is eval-only.",
             schema(
                 json!({
-                    "channel_id": snowflake(),
-                    "message_id": snowflake(),
-                    "content": {"type": "string"},
+                    "method": method_prop(&MESSAGES_METHODS),
+                    "channelId": string_prop("Channel id"),
+                    "content": string_prop("Message content (addLocal)"),
+                    "options": any_prop("LocalOptions (addLocal)"),
+                    "message": any_prop("Partial message with id and channel_id (updateLocal)"),
+                    "id": string_prop("Local message id (deleteLocal)"),
                 }),
-                &["channel_id", "message_id", "content"],
+                &["method"],
             ),
         ),
         Tool::new(
-            "discord_edit_message",
-            "Edit the text of one of the signed-in user's own messages.",
+            "gateway",
+            "Calls phoenix.gateway.dispatch(sig, payload) and phoenix.gateway.enqueue(sig, payload). Callback hooks (on/hook/onSend) are eval-only.",
             schema(
                 json!({
-                    "channel_id": snowflake(),
-                    "message_id": snowflake(),
-                    "content": {"type": "string"},
+                    "method": method_prop(&GATEWAY_METHODS),
+                    "sig": string_prop("Gateway event name or signal, e.g. messageCreate"),
+                    "payload": any_prop("Partial gateway payload"),
                 }),
-                &["channel_id", "message_id", "content"],
+                &["method"],
             ),
-        )
-        .with_annotations(ToolAnnotations::new().destructive(false)),
+        ),
         Tool::new(
-            "discord_delete_message",
-            "PERMANENTLY delete a message as the signed-in user. Destructive and irreversible.",
-            schema(
-                json!({"channel_id": snowflake(), "message_id": snowflake()}),
-                &["channel_id", "message_id"],
-            ),
-        )
-        .with_annotations(ToolAnnotations::new().destructive(true)),
+            "commands",
+            "Calls phoenix.commands.list(). Registering a command takes a JS callback, so it is eval-only.",
+            schema(json!({"method": method_prop(&COMMANDS_METHODS)}), &["method"]),
+        ),
         Tool::new(
-            "discord_react",
-            "Add a reaction to a message as the signed-in user. emoji is a unicode emoji or name:id for a custom one.",
+            "settings",
+            "Calls phoenix.settings.requestRestart() and phoenix.settings.cancelRestart(). Schema definition is eval-only.",
+            schema(json!({"method": method_prop(&SETTINGS_METHODS)}), &["method"]),
+        ),
+        Tool::new(
+            "storage",
+            "Calls phoenix.storage: get(key); set(key, value); delete(key); keys(). Keys starting with sunbird-mcp- are reserved for the plugin's own API-key store and are refused.",
             schema(
                 json!({
-                    "channel_id": snowflake(),
-                    "message_id": snowflake(),
-                    "emoji": {"type": "string"},
+                    "method": method_prop(&STORAGE_METHODS),
+                    "key": string_prop("Storage key"),
+                    "value": any_prop("JSON value (set)"),
                 }),
-                &["channel_id", "message_id", "emoji"],
+                &["method"],
             ),
         ),
         Tool::new(
-            "discord_mark_read",
-            "Mark a channel as read up to and including a message.",
+            "secrets",
+            "Calls the system-keyring phoenix.secrets: get(name); set(name, value); delete(name). Names starting with sunbird-mcp- are reserved and refused.",
             schema(
-                json!({"channel_id": snowflake(), "message_id": snowflake()}),
-                &["channel_id", "message_id"],
+                json!({
+                    "method": method_prop(&SECRETS_METHODS),
+                    "name": string_prop("Secret name"),
+                    "value": string_prop("Secret text (set)"),
+                }),
+                &["method"],
             ),
         ),
         Tool::new(
-            "discord_set_presence",
-            "Set presence (online status) by driving Discord's own UI. Uses the \"presence\" entry in ~/.config/sunbird-mcp/ui.json.",
-            schema(json!({}), &[]),
+            "stores",
+            "Calls phoenix.stores.sql(query, ...args): read-only SQL over Phoenix's local cache.",
+            schema(
+                json!({
+                    "method": method_prop(&STORES_METHODS),
+                    "query": string_prop("SQL query with ? placeholders"),
+                    "args": json!({"type": "array", "description": "Query arguments bound to ?"}),
+                }),
+                &["method"],
+            ),
         ),
         Tool::new(
-            "discord_set_activity",
-            "Set the custom activity by driving Discord's own UI. Uses the \"activity\" entry in ~/.config/sunbird-mcp/ui.json.",
-            schema(json!({}), &[]),
+            "themes",
+            "Calls phoenix.themes.*: supported(); list(); apply(id); setCss(css); reload(); quickCss(); clear(); openThemesDir(); params(id); setParam(id, name, value).",
+            schema(
+                json!({
+                    "method": method_prop(&THEMES_METHODS),
+                    "id": string_prop("Theme id (apply, params, setParam)"),
+                    "css": string_prop("Stylesheet text (setCss)"),
+                    "name": string_prop("Theme @param name (setParam)"),
+                    "value": any_prop("Number, string or boolean value (setParam)"),
+                }),
+                &["method"],
+            ),
         ),
         Tool::new(
-            "discord_voice_state",
-            "Join, leave or change the user's voice state by driving Discord's own UI. Uses the \"voice\" entry in ~/.config/sunbird-mcp/ui.json.",
-            schema(json!({}), &[]),
+            "spotify",
+            "Calls phoenix.spotify.*: keepPlayingInVoice(); keepActivityWhenIdle(); freeListenAlong(). The returned Remover is not exposed; use eval if you need to undo one.",
+            schema(json!({"method": method_prop(&SPOTIFY_METHODS)}), &["method"]),
         ),
         Tool::new(
-            "discord_eval",
-            "SECURITY: runs arbitrary JavaScript inside the Sunbird plugin with full phoenix access and the user's signed-in Discord session, bypassing every other tool switch. Destructive and unrestricted.",
-            schema(json!({"code": {"type": "string"}}), &["code"]),
+            "fonts",
+            "Calls phoenix.fonts.*: supported(); list(); set(fonts); clear().",
+            schema(
+                json!({
+                    "method": method_prop(&FONTS_METHODS),
+                    "fonts": any_prop("Fonts object {main?, mono?} (set)"),
+                }),
+                &["method"],
+            ),
+        ),
+        Tool::new(
+            "files",
+            "Calls phoenix.files.saveAs(suggested, data): shows Save As and writes a new file. data is a string or {\"$bytes_base64\": \"...\"}. Desktop only; waits for the user to pick a file.",
+            schema(
+                json!({
+                    "method": method_prop(&FILES_METHODS),
+                    "suggested": string_prop("Suggested file name"),
+                    "data": any_prop("String or {\"$bytes_base64\": \"...\"}"),
+                }),
+                &["method"],
+            ),
+        ),
+        Tool::new(
+            "native",
+            "Calls phoenix.native.*: load(url, sha256); call(library, name, arg?). The bridge itself uses the native permission; these methods reach other native libraries the same way.",
+            schema(
+                json!({
+                    "method": method_prop(&NATIVE_METHODS),
+                    "url": string_prop("HTTPS URL of a native library (load)"),
+                    "sha256": string_prop("Expected SHA-256 of the library, 64 hex digits (load)"),
+                    "library": number_prop("Library id returned by load (call)"),
+                    "name": string_prop("Exported function name (call)"),
+                    "arg": string_prop("String argument passed to the native function (call)"),
+                }),
+                &["method"],
+            ),
+        ),
+        Tool::new(
+            "bridge",
+            "Calls phoenix.bridge.invoke(moduleId, methodId, args?, body?): Android host modules; desktop may refuse it.",
+            schema(
+                json!({
+                    "method": method_prop(&BRIDGE_METHODS),
+                    "moduleId": number_prop("Host module id"),
+                    "methodId": number_prop("Host method id"),
+                    "args": any_prop("Named arguments object"),
+                    "body": string_prop("Raw request body string"),
+                }),
+                &["method"],
+            ),
+        ),
+        Tool::new(
+            "log",
+            "Calls phoenix.log.debug/info/warn/error(...args). args is the positional argument array.",
+            schema(
+                json!({
+                    "method": method_prop(&LOG_METHODS),
+                    "args": json!({"type": "array", "description": "Arguments passed to the log method"}),
+                }),
+                &["method"],
+            ),
+        ),
+        Tool::new(
+            "phoenix",
+            "Calls top-level phoenix values: platform(); here(); randomBytes(length); sleep(ms).",
+            schema(
+                json!({
+                    "method": method_prop(&PHOENIX_METHODS),
+                    "length": number_prop("Number of random bytes, 1..65536 (randomBytes)"),
+                    "ms": number_prop("Milliseconds to wait, at most 3600000 (sleep)"),
+                }),
+                &["method"],
+            ),
+        ),
+        Tool::new(
+            "fetch",
+            "Calls phoenix.fetch(url, init?): HTTP to an external host. init is Sunbird's FetchInit {method?, headers?, body?, body_base64?}. Answers {status, ok, body} unless response is text or base64.",
+            schema(
+                json!({
+                    "url": string_prop("HTTP or HTTPS URL"),
+                    "init": init_prop(),
+                    "response": response_prop(),
+                }),
+                &["url"],
+            ),
+        ),
+        Tool::new(
+            "eval",
+            "SECURITY: runs arbitrary JavaScript inside the Sunbird plugin with full phoenix access and the user's signed-in Discord session. This is the escape hatch for anything the other Tools do not expose. Destructive and unrestricted.",
+            schema(json!({"code": eval_schema_prop()}), &["code"]),
         )
         .with_annotations(ToolAnnotations::new().destructive(true)),
     ]
 }
 
-/// Only the Tools whose switch the plugin reports on. A switch nobody reported stays off.
-pub fn visible(enabled: &BTreeSet<String>) -> Vec<Tool> {
-    all()
-        .into_iter()
-        .filter(|tool| switch_of(&tool.name).is_some_and(|switch| enabled.contains(switch)))
-        .collect()
+fn method(args: &Map<String, Value>) -> Result<&str, String> {
+    args.get("method")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "missing required argument: method".to_string())
 }
 
-pub fn build_op(tool: &str, args: &serde_json::Map<String, Value>) -> Result<OpSpec, String> {
+fn required<'a>(args: &'a Map<String, Value>, key: &str) -> Result<&'a Value, String> {
+    args.get(key)
+        .ok_or_else(|| format!("missing required argument: {key}"))
+}
+
+fn required_string(args: &Map<String, Value>, key: &str) -> Result<String, String> {
+    match required(args, key)? {
+        Value::String(value) => Ok(value.clone()),
+        _ => Err(format!("argument {key} must be a string")),
+    }
+}
+
+fn number_value(value: &Value, key: &str) -> Result<Value, String> {
+    match value {
+        Value::Number(number) => Ok(Value::Number(number.clone())),
+        Value::String(text) => text
+            .parse::<f64>()
+            .ok()
+            .filter(|number| number.is_finite())
+            .and_then(serde_json::Number::from_f64)
+            .map(Value::Number)
+            .ok_or_else(|| format!("argument {key} must be a number")),
+        _ => Err(format!("argument {key} must be a number")),
+    }
+}
+
+fn required_number(args: &Map<String, Value>, key: &str) -> Result<Value, String> {
+    number_value(required(args, key)?, key)
+}
+
+fn optional_number(args: &Map<String, Value>, key: &str) -> Result<Option<Value>, String> {
+    match args.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(value) => Ok(Some(number_value(value, key)?)),
+    }
+}
+
+fn unknown_method(namespace: &str, method: &str, methods: &[&str]) -> String {
+    format!(
+        "unknown {namespace} method: {method}; expected one of: {}",
+        methods.join(", ")
+    )
+}
+
+fn bytes_value(base64: &str) -> Value {
+    json!({"$bytes_base64": base64})
+}
+
+fn body_arg(args: &Map<String, Value>) -> Result<Option<Value>, String> {
+    match (args.get("body"), args.get("body_base64")) {
+        (Some(_), Some(_)) => Err("pass body or body_base64, not both".into()),
+        (_, Some(Value::String(base64))) => Ok(Some(bytes_value(base64))),
+        (_, Some(_)) => Err("argument body_base64 must be a string".into()),
+        (Some(body), None) => Ok(Some(body.clone())),
+        (None, None) => Ok(None),
+    }
+}
+
+fn init_arg(args: &Map<String, Value>) -> Result<Option<Value>, String> {
+    let Some(value) = args.get("init") else {
+        return Ok(None);
+    };
+    if value.is_null() {
+        return Ok(None);
+    }
+    let object = value
+        .as_object()
+        .ok_or_else(|| "argument init must be an object".to_string())?;
+    let mut copy = object.clone();
+    let body_base64 = match copy.get("body_base64") {
+        Some(Value::String(base64)) => Some(base64.clone()),
+        Some(_) => return Err("init.body_base64 must be a string".into()),
+        None => None,
+    };
+    match (copy.get("body"), &body_base64) {
+        (Some(_), Some(_)) => return Err("init takes body or body_base64, not both".into()),
+        (_, Some(base64)) => {
+            copy.remove("body_base64");
+            copy.insert("body".into(), bytes_value(base64));
+        }
+        _ => {}
+    }
+    Ok(Some(Value::Object(copy)))
+}
+
+fn response_mode(args: &Map<String, Value>) -> Result<Option<String>, String> {
+    match args.get("response") {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(mode)) if mode == "json" => Ok(None),
+        Some(Value::String(mode)) if mode == "text" || mode == "base64" => Ok(Some(mode.clone())),
+        Some(other) => Err(format!(
+            "argument response must be json, text or base64; got {other}"
+        )),
+    }
+}
+
+fn call_op(
+    path: &str,
+    positional: Vec<Value>,
+    timeout: Duration,
+    response: Option<String>,
+) -> OpSpec {
+    let mut op_args = json!({"path": path, "args": positional});
+    if let Some(mode) = response {
+        op_args["response"] = Value::String(mode);
+    }
+    OpSpec {
+        op: "call",
+        args: op_args,
+        timeout,
+    }
+}
+
+fn discord_path(args: &Map<String, Value>) -> Result<String, String> {
+    let path = required_string(args, "path")?;
+    if !path.starts_with('/') {
+        return Err(format!("path must start with /: {path}"));
+    }
+    Ok(path)
+}
+
+fn discord_op(args: &Map<String, Value>) -> Result<OpSpec, String> {
+    let name = method(args)?;
+    match name {
+        "authorize" => {
+            let options = required(args, "options")?;
+            if !options.is_object() {
+                return Err("argument options must be an object".into());
+            }
+            Ok(call_op(
+                "discord.authorize",
+                vec![options.clone()],
+                AUTHORIZE_TIMEOUT,
+                None,
+            ))
+        }
+        "me" => Ok(call_op("discord.me", vec![], DISCORD_TIMEOUT, None)),
+        "voice" => {
+            let action = required_string(args, "action")?;
+            if !["toggleMute", "toggleDeafen", "leave"].contains(&action.as_str()) {
+                return Err(format!(
+                    "action must be toggleMute, toggleDeafen or leave; got {action}"
+                ));
+            }
+            Ok(call_op(
+                "discord.voice",
+                vec![json!(action)],
+                DISCORD_TIMEOUT,
+                None,
+            ))
+        }
+        "request" | "get" | "delete" => {
+            let path = discord_path(args)?;
+            let mut positional = vec![json!(path)];
+            if let Some(init) = init_arg(args)? {
+                positional.push(init);
+            }
+            let response = response_mode(args)?;
+            Ok(call_op(
+                &format!("discord.{name}"),
+                positional,
+                DISCORD_TIMEOUT,
+                response,
+            ))
+        }
+        "post" | "put" | "patch" => {
+            let path = discord_path(args)?;
+            let body = body_arg(args)?;
+            let init = init_arg(args)?;
+            let mut positional = vec![json!(path)];
+            match (body, init) {
+                (Some(body), Some(init)) => {
+                    positional.push(body);
+                    positional.push(init);
+                }
+                (Some(body), None) => positional.push(body),
+                (None, Some(init)) => {
+                    positional.push(Value::Null);
+                    positional.push(init);
+                }
+                (None, None) => {}
+            }
+            let response = response_mode(args)?;
+            Ok(call_op(
+                &format!("discord.{name}"),
+                positional,
+                DISCORD_TIMEOUT,
+                response,
+            ))
+        }
+        other => Err(unknown_method("discord", other, &DISCORD_METHODS)),
+    }
+}
+
+fn ui_op(args: &Map<String, Value>) -> Result<OpSpec, String> {
+    let name = method(args)?;
+    match name {
+        "root" => Ok(call_op("ui.root", vec![], CALL_TIMEOUT, None)),
+        "node" => {
+            let id = required_number(args, "id")?;
+            Ok(call_op("ui.node", vec![id], CALL_TIMEOUT, None))
+        }
+        "find" => {
+            let matcher = required(args, "match")?.clone();
+            Ok(call_op("ui.find", vec![matcher], CALL_TIMEOUT, None))
+        }
+        "findDown" => {
+            let root = required_number(args, "root")?;
+            let matcher = required(args, "match")?.clone();
+            let mut positional = vec![root, matcher];
+            if let Some(depth) = optional_number(args, "maxDepth")? {
+                positional.push(depth);
+            }
+            Ok(call_op("ui.findDown", positional, CALL_TIMEOUT, None))
+        }
+        "dispatch" => {
+            let node = required_number(args, "node")?;
+            let event = required_string(args, "event")?;
+            let mut positional = vec![node, json!(event)];
+            if let Some(payload) = args.get("payload") {
+                if !payload.is_null() {
+                    positional.push(payload.clone());
+                }
+            }
+            Ok(call_op("ui.dispatch", positional, CALL_TIMEOUT, None))
+        }
+        "patchProps" => {
+            let matcher = required(args, "match")?.clone();
+            let patch = required(args, "patch")?.clone();
+            if !patch.is_object() {
+                return Err("argument patch must be an object".into());
+            }
+            let mut positional = vec![matcher, patch];
+            if let Some(options) = args.get("options") {
+                if !options.is_null() {
+                    positional.push(options.clone());
+                }
+            }
+            Ok(call_op("ui.patchProps", positional, CALL_TIMEOUT, None))
+        }
+        "update" => {
+            let node = required_number(args, "node")?;
+            let props = required(args, "patch")?.clone();
+            if !props.is_object() {
+                return Err("argument patch must be an object".into());
+            }
+            Ok(call_op("ui.update", vec![node, props], CALL_TIMEOUT, None))
+        }
+        "tree" => {
+            let from = match args.get("from") {
+                None | Some(Value::Null) => Value::Null,
+                Some(value) => number_value(value, "from")?,
+            };
+            let depth = optional_number(args, "depth")?.unwrap_or(Value::Null);
+            Ok(call_op("ui.tree", vec![from, depth], CALL_TIMEOUT, None))
+        }
+        other => Err(unknown_method("ui", other, &UI_METHODS)),
+    }
+}
+
+fn messages_op(args: &Map<String, Value>) -> Result<OpSpec, String> {
+    let name = method(args)?;
+    match name {
+        "addLocal" => {
+            let channel_id = required_string(args, "channelId")?;
+            let content = required_string(args, "content")?;
+            let mut positional = vec![json!(channel_id), json!(content)];
+            if let Some(options) = args.get("options") {
+                if !options.is_null() {
+                    positional.push(options.clone());
+                }
+            }
+            Ok(call_op("messages.addLocal", positional, CALL_TIMEOUT, None))
+        }
+        "updateLocal" => {
+            let message = required(args, "message")?.clone();
+            if !message.is_object() {
+                return Err("argument message must be an object".into());
+            }
+            Ok(call_op(
+                "messages.updateLocal",
+                vec![message],
+                CALL_TIMEOUT,
+                None,
+            ))
+        }
+        "deleteLocal" => {
+            let channel_id = required_string(args, "channelId")?;
+            let id = required_string(args, "id")?;
+            Ok(call_op(
+                "messages.deleteLocal",
+                vec![json!(channel_id), json!(id)],
+                CALL_TIMEOUT,
+                None,
+            ))
+        }
+        other => Err(unknown_method("messages", other, &MESSAGES_METHODS)),
+    }
+}
+
+fn gateway_op(args: &Map<String, Value>) -> Result<OpSpec, String> {
+    let name = method(args)?;
+    if !GATEWAY_METHODS.contains(&name) {
+        return Err(unknown_method("gateway", name, &GATEWAY_METHODS));
+    }
+    let sig = required_string(args, "sig")?;
+    let payload = required(args, "payload")?.clone();
+    if !payload.is_object() {
+        return Err("argument payload must be an object".into());
+    }
+    Ok(call_op(
+        &format!("gateway.{name}"),
+        vec![json!(sig), payload],
+        CALL_TIMEOUT,
+        None,
+    ))
+}
+
+fn commands_op(args: &Map<String, Value>) -> Result<OpSpec, String> {
+    match method(args)? {
+        "list" => Ok(call_op("commands.list", vec![], CALL_TIMEOUT, None)),
+        other => Err(unknown_method("commands", other, &COMMANDS_METHODS)),
+    }
+}
+
+fn settings_op(args: &Map<String, Value>) -> Result<OpSpec, String> {
+    let name = method(args)?;
+    if !SETTINGS_METHODS.contains(&name) {
+        return Err(unknown_method("settings", name, &SETTINGS_METHODS));
+    }
+    Ok(call_op(
+        &format!("settings.{name}"),
+        vec![],
+        CALL_TIMEOUT,
+        None,
+    ))
+}
+
+fn reserved_check(key: &str, what: &str) -> Result<(), String> {
+    if key.starts_with(RESERVED_PREFIX) {
+        return Err(format!(
+            "{what} {key:?} uses the reserved prefix {RESERVED_PREFIX}; use eval to reach the plugin's own key store"
+        ));
+    }
+    Ok(())
+}
+
+fn storage_op(args: &Map<String, Value>) -> Result<OpSpec, String> {
+    let name = method(args)?;
+    match name {
+        "get" | "delete" => {
+            let key = required_string(args, "key")?;
+            reserved_check(&key, "storage key")?;
+            Ok(call_op(
+                &format!("storage.{name}"),
+                vec![json!(key)],
+                CALL_TIMEOUT,
+                None,
+            ))
+        }
+        "set" => {
+            let key = required_string(args, "key")?;
+            reserved_check(&key, "storage key")?;
+            let value = required(args, "value")?.clone();
+            Ok(call_op(
+                "storage.set",
+                vec![json!(key), value],
+                CALL_TIMEOUT,
+                None,
+            ))
+        }
+        "keys" => Ok(call_op("storage.keys", vec![], CALL_TIMEOUT, None)),
+        other => Err(unknown_method("storage", other, &STORAGE_METHODS)),
+    }
+}
+
+fn secrets_op(args: &Map<String, Value>) -> Result<OpSpec, String> {
+    let name = method(args)?;
+    match name {
+        "get" | "delete" => {
+            let key = required_string(args, "name")?;
+            reserved_check(&key, "secret name")?;
+            Ok(call_op(
+                &format!("secrets.{name}"),
+                vec![json!(key)],
+                CALL_TIMEOUT,
+                None,
+            ))
+        }
+        "set" => {
+            let key = required_string(args, "name")?;
+            reserved_check(&key, "secret name")?;
+            let value = required_string(args, "value")?;
+            Ok(call_op(
+                "secrets.set",
+                vec![json!(key), json!(value)],
+                CALL_TIMEOUT,
+                None,
+            ))
+        }
+        other => Err(unknown_method("secrets", other, &SECRETS_METHODS)),
+    }
+}
+
+fn stores_op(args: &Map<String, Value>) -> Result<OpSpec, String> {
+    match method(args)? {
+        "sql" => {
+            let query = required_string(args, "query")?;
+            let mut positional = vec![json!(query)];
+            match args.get("args") {
+                None | Some(Value::Null) => {}
+                Some(Value::Array(values)) => positional.extend(values.iter().cloned()),
+                Some(_) => return Err("argument args must be an array".into()),
+            }
+            Ok(call_op("stores.sql", positional, CALL_TIMEOUT, None))
+        }
+        other => Err(unknown_method("stores", other, &STORES_METHODS)),
+    }
+}
+
+fn themes_op(args: &Map<String, Value>) -> Result<OpSpec, String> {
+    let name = method(args)?;
+    let positional = match name {
+        "supported" | "list" | "reload" | "quickCss" | "clear" | "openThemesDir" => vec![],
+        "apply" | "params" => vec![json!(required_string(args, "id")?)],
+        "setCss" => vec![json!(required_string(args, "css")?)],
+        "setParam" => {
+            let id = required_string(args, "id")?;
+            let param = required_string(args, "name")?;
+            let value = required(args, "value")?.clone();
+            if !(value.is_string() || value.is_number() || value.is_boolean()) {
+                return Err("argument value must be a number, string or boolean".into());
+            }
+            vec![json!(id), json!(param), value]
+        }
+        other => return Err(unknown_method("themes", other, &THEMES_METHODS)),
+    };
+    Ok(call_op(
+        &format!("themes.{name}"),
+        positional,
+        CALL_TIMEOUT,
+        None,
+    ))
+}
+
+fn spotify_op(args: &Map<String, Value>) -> Result<OpSpec, String> {
+    let name = method(args)?;
+    if !SPOTIFY_METHODS.contains(&name) {
+        return Err(unknown_method("spotify", name, &SPOTIFY_METHODS));
+    }
+    Ok(call_op(
+        &format!("spotify.{name}"),
+        vec![],
+        CALL_TIMEOUT,
+        None,
+    ))
+}
+
+fn fonts_op(args: &Map<String, Value>) -> Result<OpSpec, String> {
+    let name = method(args)?;
+    let positional = match name {
+        "supported" | "list" | "clear" => vec![],
+        "set" => {
+            let fonts = required(args, "fonts")?.clone();
+            if !fonts.is_object() {
+                return Err("argument fonts must be an object".into());
+            }
+            vec![fonts]
+        }
+        other => return Err(unknown_method("fonts", other, &FONTS_METHODS)),
+    };
+    Ok(call_op(
+        &format!("fonts.{name}"),
+        positional,
+        CALL_TIMEOUT,
+        None,
+    ))
+}
+
+fn files_op(args: &Map<String, Value>) -> Result<OpSpec, String> {
+    match method(args)? {
+        "saveAs" => {
+            let suggested = required_string(args, "suggested")?;
+            let data = required(args, "data")?.clone();
+            let valid =
+                data.is_string() || data.get("$bytes_base64").and_then(Value::as_str).is_some();
+            if !valid {
+                return Err(
+                    "argument data must be a string or {\"$bytes_base64\": \"...\"}".into(),
+                );
+            }
+            Ok(call_op(
+                "files.saveAs",
+                vec![json!(suggested), data],
+                FILES_TIMEOUT,
+                None,
+            ))
+        }
+        other => Err(unknown_method("files", other, &FILES_METHODS)),
+    }
+}
+
+fn native_op(args: &Map<String, Value>) -> Result<OpSpec, String> {
+    let name = method(args)?;
+    match name {
+        "load" => {
+            let url = required_string(args, "url")?;
+            if !url.starts_with("https://") {
+                return Err("argument url must start with https://".into());
+            }
+            let sha256 = required_string(args, "sha256")?;
+            if sha256.len() != 64 || !sha256.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+                return Err("argument sha256 must be 64 hex digits".into());
+            }
+            Ok(call_op(
+                "native.load",
+                vec![json!(url), json!(sha256)],
+                NATIVE_LOAD_TIMEOUT,
+                None,
+            ))
+        }
+        "call" => {
+            let library = required_number(args, "library")?;
+            let name = required_string(args, "name")?;
+            let mut positional = vec![library, json!(name)];
+            if let Some(arg) = args.get("arg") {
+                if !arg.is_null() {
+                    let Some(text) = arg.as_str() else {
+                        return Err("argument arg must be a string".into());
+                    };
+                    positional.push(json!(text));
+                }
+            }
+            Ok(call_op("native.call", positional, CALL_TIMEOUT, None))
+        }
+        other => Err(unknown_method("native", other, &NATIVE_METHODS)),
+    }
+}
+
+fn bridge_op(args: &Map<String, Value>) -> Result<OpSpec, String> {
+    match method(args)? {
+        "invoke" => {
+            let module_id = required_number(args, "moduleId")?;
+            let method_id = required_number(args, "methodId")?;
+            let extra_args = args.get("args").filter(|value| !value.is_null());
+            let body = args.get("body").and_then(Value::as_str);
+            let mut positional = vec![module_id, method_id];
+            match (extra_args, body) {
+                (Some(extra), Some(body)) => {
+                    if !extra.is_object() {
+                        return Err("argument args must be an object".into());
+                    }
+                    positional.push(extra.clone());
+                    positional.push(json!(body));
+                }
+                (Some(extra), None) => {
+                    if !extra.is_object() {
+                        return Err("argument args must be an object".into());
+                    }
+                    positional.push(extra.clone());
+                }
+                (None, Some(body)) => {
+                    positional.push(json!({}));
+                    positional.push(json!(body));
+                }
+                (None, None) => {}
+            }
+            Ok(call_op("bridge.invoke", positional, CALL_TIMEOUT, None))
+        }
+        other => Err(unknown_method("bridge", other, &BRIDGE_METHODS)),
+    }
+}
+
+fn log_op(args: &Map<String, Value>) -> Result<OpSpec, String> {
+    let name = method(args)?;
+    if !LOG_METHODS.contains(&name) {
+        return Err(unknown_method("log", name, &LOG_METHODS));
+    }
+    let positional = match args.get("args") {
+        None | Some(Value::Null) => vec![],
+        Some(Value::Array(values)) => values.clone(),
+        Some(_) => return Err("argument args must be an array".into()),
+    };
+    Ok(call_op(
+        &format!("log.{name}"),
+        positional,
+        CALL_TIMEOUT,
+        None,
+    ))
+}
+
+fn phoenix_op(args: &Map<String, Value>) -> Result<OpSpec, String> {
+    let name = method(args)?;
+    let positional = match name {
+        "platform" | "here" => vec![],
+        "randomBytes" => {
+            let length = required_number(args, "length")?;
+            let Some(n) = length.as_u64() else {
+                return Err("argument length must be an integer".into());
+            };
+            if !(1..=65536).contains(&n) {
+                return Err("argument length must be between 1 and 65536".into());
+            }
+            vec![length]
+        }
+        "sleep" => {
+            let ms = required_number(args, "ms")?;
+            let Some(n) = ms.as_u64() else {
+                return Err("argument ms must be a non-negative integer".into());
+            };
+            if n > 3_600_000 {
+                return Err("argument ms must be at most 3600000".into());
+            }
+            vec![ms]
+        }
+        other => return Err(unknown_method("phoenix", other, &PHOENIX_METHODS)),
+    };
+    Ok(call_op(name, positional, CALL_TIMEOUT, None))
+}
+
+fn fetch_op(args: &Map<String, Value>) -> Result<OpSpec, String> {
+    let url = required_string(args, "url")?;
+    let mut positional = vec![json!(url)];
+    if let Some(init) = init_arg(args)? {
+        positional.push(init);
+    }
+    let response = response_mode(args)?;
+    Ok(call_op("fetch", positional, DISCORD_TIMEOUT, response))
+}
+
+fn eval_op(args: &Map<String, Value>) -> Result<OpSpec, String> {
+    let code = required_string(args, "code")?;
+    Ok(OpSpec {
+        op: "eval",
+        args: json!({"code": code}),
+        timeout: CALL_TIMEOUT,
+    })
+}
+
+/// Builds the Op for one MCP Tool call, validating the method and its arguments.
+pub fn build_op(tool: &str, args: &Map<String, Value>) -> Result<OpSpec, String> {
     match tool {
-        "discord_get_conversations" => Ok(http("GET", "/users/@me/channels".into(), None)),
-        "discord_get_guilds" => Ok(http("GET", "/users/@me/guilds".into(), None)),
-        "discord_get_channels" => {
-            let path = format!("/guilds/{}/channels", req(args, "guild_id")?);
-            Ok(http("GET", path, None))
-        }
-        "discord_get_messages" => {
-            let path = query(
-                &format!("/channels/{}/messages", req(args, "channel_id")?),
-                &[
-                    ("limit", opt(args, "limit")),
-                    ("before", opt(args, "before")),
-                ],
-            );
-            Ok(http("GET", path, None))
-        }
-        "discord_search_messages" => {
-            let path = query(
-                &format!("/guilds/{}/messages/search", req(args, "guild_id")?),
-                &[
-                    ("content", Some(req(args, "content")?)),
-                    ("limit", opt(args, "limit")),
-                ],
-            );
-            Ok(http("GET", path, None))
-        }
-        "discord_get_user" => {
-            let path = format!("/users/{}", req(args, "user_id")?);
-            Ok(http("GET", path, None))
-        }
-        "discord_get_guild" => {
-            let path = format!("/guilds/{}?with_counts=true", req(args, "guild_id")?);
-            Ok(http("GET", path, None))
-        }
-        "discord_get_channel" => {
-            let path = format!("/channels/{}", req(args, "channel_id")?);
-            Ok(http("GET", path, None))
-        }
-        "discord_send_message" => {
-            let path = format!("/channels/{}/messages", req(args, "channel_id")?);
-            Ok(http(
-                "POST",
-                path,
-                Some(json!({"content": req(args, "content")?})),
-            ))
-        }
-        "discord_reply" => {
-            let channel_id = req(args, "channel_id")?;
-            let message_id = req(args, "message_id")?;
-            Ok(http(
-                "POST",
-                format!("/channels/{channel_id}/messages"),
-                Some(json!({
-                    "content": req(args, "content")?,
-                    "message_reference": {"message_id": message_id, "channel_id": channel_id},
-                })),
-            ))
-        }
-        "discord_edit_message" => {
-            let channel_id = req(args, "channel_id")?;
-            let message_id = req(args, "message_id")?;
-            Ok(http(
-                "PATCH",
-                format!("/channels/{channel_id}/messages/{message_id}"),
-                Some(json!({"content": req(args, "content")?})),
-            ))
-        }
-        "discord_delete_message" => {
-            let channel_id = req(args, "channel_id")?;
-            let message_id = req(args, "message_id")?;
-            Ok(http(
-                "DELETE",
-                format!("/channels/{channel_id}/messages/{message_id}"),
-                None,
-            ))
-        }
-        "discord_react" => {
-            let channel_id = req(args, "channel_id")?;
-            let message_id = req(args, "message_id")?;
-            let emoji = encode(&req(args, "emoji")?);
-            Ok(http(
-                "PUT",
-                format!("/channels/{channel_id}/messages/{message_id}/reactions/{emoji}/@me"),
-                None,
-            ))
-        }
-        "discord_mark_read" => {
-            let channel_id = req(args, "channel_id")?;
-            let message_id = req(args, "message_id")?;
-            Ok(http(
-                "POST",
-                format!("/channels/{channel_id}/messages/{message_id}/ack"),
-                None,
-            ))
-        }
-        "discord_set_presence" | "discord_set_activity" | "discord_voice_state" => Ok(OpSpec::Ui),
-        "discord_eval" => Ok(OpSpec::Chain {
-            op: "eval",
-            args: json!({"code": req(args, "code")?}),
-        }),
+        "discord" => discord_op(args),
+        "ui" => ui_op(args),
+        "messages" => messages_op(args),
+        "gateway" => gateway_op(args),
+        "commands" => commands_op(args),
+        "settings" => settings_op(args),
+        "storage" => storage_op(args),
+        "secrets" => secrets_op(args),
+        "stores" => stores_op(args),
+        "themes" => themes_op(args),
+        "spotify" => spotify_op(args),
+        "fonts" => fonts_op(args),
+        "files" => files_op(args),
+        "native" => native_op(args),
+        "bridge" => bridge_op(args),
+        "log" => log_op(args),
+        "phoenix" => phoenix_op(args),
+        "fetch" => fetch_op(args),
+        "eval" => eval_op(args),
         other => Err(format!("unknown tool: {other}")),
     }
-}
-
-/// `discord_get_user`'s optional second call: the member object, `null` when forbidden.
-pub fn member_path(guild_id: &str, user_id: &str) -> String {
-    format!("/guilds/{guild_id}/members/{user_id}")
-}
-
-fn http(method: &'static str, path: String, body: Option<Value>) -> OpSpec {
-    let mut args = json!({"method": method, "path": path});
-    if let Some(body) = body {
-        args["body"] = body;
-    }
-    OpSpec::Chain { op: "http", args }
-}
-
-fn req(args: &serde_json::Map<String, Value>, key: &str) -> Result<String, String> {
-    match args.get(key) {
-        Some(Value::String(value)) => Ok(value.clone()),
-        Some(Value::Number(value)) => Ok(value.to_string()),
-        _ => Err(format!("missing required argument: {key}")),
-    }
-}
-
-fn opt(args: &serde_json::Map<String, Value>, key: &str) -> Option<String> {
-    match args.get(key) {
-        Some(Value::String(value)) => Some(value.clone()),
-        Some(Value::Number(value)) => Some(value.to_string()),
-        _ => None,
-    }
-}
-
-fn query(path: &str, pairs: &[(&str, Option<String>)]) -> String {
-    let parts: Vec<String> = pairs
-        .iter()
-        .filter_map(|(key, value)| {
-            value
-                .as_ref()
-                .map(|value| format!("{key}={}", encode(value)))
-        })
-        .collect();
-    if parts.is_empty() {
-        path.to_string()
-    } else {
-        format!("{path}?{}", parts.join("&"))
-    }
-}
-
-fn encode(value: &str) -> String {
-    value
-        .bytes()
-        .map(|byte| {
-            if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {
-                (byte as char).to_string()
-            } else {
-                format!("%{byte:02X}")
-            }
-        })
-        .collect()
 }
 
 #[cfg(test)]
@@ -396,243 +1040,545 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    fn args(value: Value) -> serde_json::Map<String, Value> {
+    fn args(value: Value) -> Map<String, Value> {
         value.as_object().unwrap().clone()
     }
 
-    fn chain(tool: &str, value: Value) -> (String, Value) {
-        match build_op(tool, &args(value)).unwrap() {
-            OpSpec::Chain { op, args } => (op.to_string(), args),
-            OpSpec::Ui => panic!("{tool} should be a chain op"),
-        }
+    fn spec(tool: &str, value: Value) -> OpSpec {
+        build_op(tool, &args(value)).unwrap_or_else(|error| panic!("{tool}: {error}"))
+    }
+
+    fn call(tool: &str, value: Value) -> (String, Vec<Value>) {
+        let spec = spec(tool, value);
+        assert_eq!(spec.op, "call");
+        let path = spec.args["path"].as_str().unwrap().to_string();
+        let positional = spec.args["args"].as_array().unwrap().clone();
+        (path, positional)
     }
 
     #[test]
-    fn every_tool_belongs_to_exactly_one_switch() {
-        let mut seen = BTreeSet::new();
-        for (tool, switch) in MAP {
-            assert!(seen.insert(tool), "{tool} appears twice in MAP");
-            assert!(
-                SWITCHES.contains(&switch),
-                "{tool} has unknown switch {switch}"
-            );
-        }
-    }
-
-    #[test]
-    fn every_switch_protocol_names_is_in_the_map() {
-        for switch in SWITCHES {
-            assert!(
-                MAP.iter().any(|(_, mapped)| *mapped == switch),
-                "switch {switch} covers no Tool"
-            );
-        }
-    }
-
-    #[test]
-    fn the_tool_list_is_the_map_in_order() {
+    fn the_tool_list_is_the_expected_namespaces() {
         let names: Vec<String> = all().iter().map(|tool| tool.name.to_string()).collect();
-        let mapped: Vec<&str> = MAP.iter().map(|(tool, _)| *tool).collect();
-        assert_eq!(names, mapped);
+        assert_eq!(names, TOOL_NAMES);
+        assert_eq!(count(), 19);
+        for name in TOOL_NAMES {
+            assert!(exists(name));
+        }
+        assert!(!exists("discord_get_messages"));
     }
 
     #[test]
-    fn lists_nothing_before_the_plugin_reports_a_switch() {
-        assert!(visible(&BTreeSet::new()).is_empty());
-    }
-
-    #[test]
-    fn one_switch_lists_every_tool_it_covers() {
-        let enabled = BTreeSet::from(["react".to_string()]);
-        let names: Vec<String> = visible(&enabled)
-            .iter()
-            .map(|tool| tool.name.to_string())
-            .collect();
-        assert_eq!(names, ["discord_react", "discord_mark_read"]);
-
-        let enabled = BTreeSet::from(SWITCHES.map(str::to_string));
-        assert_eq!(visible(&enabled).len(), MAP.len());
-    }
-
-    #[test]
-    fn every_http_tool_maps_to_its_discord_path_and_body() {
-        let (op, args) = chain("discord_get_conversations", json!({}));
+    fn every_namespace_tool_has_a_method_enum_and_one_per_method() {
+        let tools = all();
+        for tool in &tools {
+            if tool.name == "fetch" || tool.name == "eval" {
+                assert!(tool.input_schema.get("required").is_some());
+                continue;
+            }
+            let schema = tool.input_schema.as_ref();
+            assert_eq!(schema["required"], json!(["method"]), "{}", tool.name);
+            assert!(
+                schema["properties"]["method"]["enum"].is_array(),
+                "{}",
+                tool.name
+            );
+        }
         assert_eq!(
-            (op.as_str(), &args),
+            tools[0].input_schema["properties"]["method"]["enum"],
+            json!(DISCORD_METHODS)
+        );
+    }
+
+    #[test]
+    fn discord_methods_map_to_their_js_call() {
+        let (path, positional) = call(
+            "discord",
+            json!({"method": "request", "path": "/users/@me"}),
+        );
+        assert_eq!(path, "discord.request");
+        assert_eq!(positional, vec![json!("/users/@me")]);
+
+        let (path, positional) = call(
+            "discord",
+            json!({"method": "get", "path": "/channels/1", "init": {"headers": {"A": "b"}}}),
+        );
+        assert_eq!(path, "discord.get");
+        assert_eq!(
+            positional,
+            vec![json!("/channels/1"), json!({"headers": {"A": "b"}})]
+        );
+
+        let (path, positional) = call(
+            "discord",
+            json!({"method": "post", "path": "/channels/1/messages", "body": {"content": "hi"}}),
+        );
+        assert_eq!(path, "discord.post");
+        assert_eq!(
+            positional,
+            vec![json!("/channels/1/messages"), json!({"content": "hi"})]
+        );
+
+        let (path, positional) = call(
+            "discord",
+            json!({"method": "post", "path": "/channels/1/messages", "init": {"method": "POST", "body": {"content": "hi"}}}),
+        );
+        assert_eq!(path, "discord.post");
+        assert_eq!(
+            positional,
+            vec![
+                json!("/channels/1/messages"),
+                Value::Null,
+                json!({"method": "POST", "body": {"content": "hi"}})
+            ]
+        );
+
+        let (path, positional) = call(
+            "discord",
+            json!({"method": "put", "path": "/x", "body": "text", "init": {"headers": {"H": "1"}}}),
+        );
+        assert_eq!(path, "discord.put");
+        assert_eq!(
+            positional,
+            vec![json!("/x"), json!("text"), json!({"headers": {"H": "1"}})]
+        );
+
+        let (path, positional) = call(
+            "discord",
+            json!({"method": "voice", "action": "toggleMute"}),
+        );
+        assert_eq!(path, "discord.voice");
+        assert_eq!(positional, vec![json!("toggleMute")]);
+
+        let (path, positional) = call(
+            "discord",
+            json!({"method": "authorize", "options": {"clientId": "1", "redirectUri": "http://x"}}),
+        );
+        assert_eq!(path, "discord.authorize");
+        assert_eq!(positional.len(), 1);
+
+        let (path, positional) = call("discord", json!({"method": "me"}));
+        assert_eq!((path.as_str(), positional.len()), ("discord.me", 0));
+
+        let (path, positional) = call(
+            "discord",
+            json!({"method": "delete", "path": "/channels/1/messages/2"}),
+        );
+        assert_eq!(path, "discord.delete");
+        assert_eq!(positional, vec![json!("/channels/1/messages/2")]);
+    }
+
+    #[test]
+    fn discord_bytes_and_response_mode_are_carried() {
+        let uploaded = spec(
+            "discord",
+            json!({"method": "post", "path": "/c", "body_base64": "aGk=", "response": "base64"}),
+        );
+        assert_eq!(
+            uploaded.args,
+            json!({
+                "path": "discord.post",
+                "args": ["/c", {"$bytes_base64": "aGk="}],
+                "response": "base64"
+            })
+        );
+
+        let patched = spec(
+            "discord",
+            json!({"method": "request", "path": "/c", "init": {"method": "PATCH", "body_base64": "aGk="}}),
+        );
+        assert_eq!(
+            patched.args,
+            json!({
+                "path": "discord.request",
+                "args": ["/c", {"method": "PATCH", "body": {"$bytes_base64": "aGk="}}]
+            })
+        );
+
+        let error = build_op(
+            "discord",
+            &args(json!({"method": "post", "path": "/c", "body": "x", "body_base64": "aGk="})),
+        )
+        .err()
+        .unwrap();
+        assert!(error.contains("not both"), "{error}");
+
+        let error = build_op(
+            "discord",
+            &args(json!({"method": "post", "path": "/c", "init": {"body": "x", "body_base64": "aGk="}})),
+        )
+        .err()
+        .unwrap();
+        assert!(error.contains("not both"), "{error}");
+
+        let error = build_op(
+            "discord",
+            &args(json!({"method": "post", "path": "channels/1"})),
+        )
+        .err()
+        .unwrap();
+        assert!(error.contains("must start with /"), "{error}");
+    }
+
+    #[test]
+    fn ui_methods_map_to_the_raw_tree_api() {
+        assert_eq!(
+            call("ui", json!({"method": "root"})),
+            ("ui.root".into(), vec![])
+        );
+        assert_eq!(
+            call("ui", json!({"method": "node", "id": 7})),
+            ("ui.node".into(), vec![json!(7)])
+        );
+        assert_eq!(
+            call("ui", json!({"method": "find", "match": {"kind": "text"}})),
+            ("ui.find".into(), vec![json!({"kind": "text"})])
+        );
+        assert_eq!(
+            call(
+                "ui",
+                json!({"method": "findDown", "root": 1, "match": {"kind": "text"}, "maxDepth": 3})
+            ),
             (
-                "http",
-                &json!({"method": "GET", "path": "/users/@me/channels"})
+                "ui.findDown".into(),
+                vec![json!(1), json!({"kind": "text"}), json!(3)]
             )
         );
-
-        let (_, args) = chain("discord_get_guilds", json!({}));
-        assert_eq!(args, json!({"method": "GET", "path": "/users/@me/guilds"}));
-
-        let (_, args) = chain("discord_get_channels", json!({"guild_id": "g1"}));
         assert_eq!(
-            args,
-            json!({"method": "GET", "path": "/guilds/g1/channels"})
-        );
-
-        let (_, args) = chain(
-            "discord_get_messages",
-            json!({"channel_id": "c1", "limit": 5, "before": "m9", "after": "m1"}),
+            call(
+                "ui",
+                json!({"method": "dispatch", "node": 2, "event": "press"})
+            ),
+            ("ui.dispatch".into(), vec![json!(2), json!("press")])
         );
         assert_eq!(
-            args,
-            json!({"method": "GET", "path": "/channels/c1/messages?limit=5&before=m9"})
-        );
-
-        let (_, args) = chain(
-            "discord_search_messages",
-            json!({"guild_id": "g1", "content": "hello world", "limit": 5}),
-        );
-        assert_eq!(
-            args,
-            json!({"method": "GET", "path": "/guilds/g1/messages/search?content=hello%20world&limit=5"})
-        );
-
-        let (_, args) = chain("discord_get_user", json!({"user_id": "u1"}));
-        assert_eq!(args, json!({"method": "GET", "path": "/users/u1"}));
-
-        let (_, args) = chain("discord_get_guild", json!({"guild_id": "g1"}));
-        assert_eq!(
-            args,
-            json!({"method": "GET", "path": "/guilds/g1?with_counts=true"})
-        );
-
-        let (_, args) = chain("discord_get_channel", json!({"channel_id": "c1"}));
-        assert_eq!(args, json!({"method": "GET", "path": "/channels/c1"}));
-
-        let (_, args) = chain(
-            "discord_send_message",
-            json!({"channel_id": "c1", "content": "hi"}),
+            call(
+                "ui",
+                json!({"method": "patchProps", "match": {"id": 2}, "patch": {"text": "x"}})
+            ),
+            (
+                "ui.patchProps".into(),
+                vec![json!({"id": 2}), json!({"text": "x"})]
+            )
         );
         assert_eq!(
-            args,
-            json!({"method": "POST", "path": "/channels/c1/messages", "body": {"content": "hi"}})
-        );
-
-        let (_, args) = chain(
-            "discord_reply",
-            json!({"channel_id": "c1", "message_id": "m1", "content": "hi"}),
+            call(
+                "ui",
+                json!({"method": "update", "node": 2, "patch": {"text": "x"}})
+            ),
+            ("ui.update".into(), vec![json!(2), json!({"text": "x"})])
         );
         assert_eq!(
-            args,
-            json!({
-                "method": "POST",
-                "path": "/channels/c1/messages",
-                "body": {
-                    "content": "hi",
-                    "message_reference": {"message_id": "m1", "channel_id": "c1"}
-                }
-            })
-        );
-
-        let (_, args) = chain(
-            "discord_edit_message",
-            json!({"channel_id": "c1", "message_id": "m1", "content": "fixed"}),
-        );
-        assert_eq!(
-            args,
-            json!({
-                "method": "PATCH",
-                "path": "/channels/c1/messages/m1",
-                "body": {"content": "fixed"}
-            })
-        );
-
-        let (_, args) = chain(
-            "discord_delete_message",
-            json!({"channel_id": "c1", "message_id": "m1"}),
-        );
-        assert_eq!(
-            args,
-            json!({"method": "DELETE", "path": "/channels/c1/messages/m1"})
-        );
-
-        let (_, args) = chain(
-            "discord_react",
-            json!({"channel_id": "c1", "message_id": "m1", "emoji": "🔥"}),
-        );
-        assert_eq!(
-            args,
-            json!({"method": "PUT", "path": "/channels/c1/messages/m1/reactions/%F0%9F%94%A5/@me"})
-        );
-
-        let (_, args) = chain(
-            "discord_mark_read",
-            json!({"channel_id": "c1", "message_id": "m1"}),
-        );
-        assert_eq!(
-            args,
-            json!({"method": "POST", "path": "/channels/c1/messages/m1/ack"})
+            call("ui", json!({"method": "tree", "depth": 2})),
+            ("ui.tree".into(), vec![Value::Null, json!(2)])
         );
     }
 
     #[test]
-    fn encodes_a_custom_emoji_name_and_id() {
-        let (_, args) = chain(
-            "discord_react",
-            json!({"channel_id": "c1", "message_id": "m1", "emoji": "wave:123"}),
-        );
+    fn every_other_namespace_maps_to_its_path() {
+        let table: Vec<(&str, Value, &str)> = vec![
+            (
+                "messages",
+                json!({"method": "addLocal", "channelId": "c", "content": "hi"}),
+                "messages.addLocal",
+            ),
+            (
+                "messages",
+                json!({"method": "updateLocal", "message": {"id": "m", "channel_id": "c"}}),
+                "messages.updateLocal",
+            ),
+            (
+                "messages",
+                json!({"method": "deleteLocal", "channelId": "c", "id": "m"}),
+                "messages.deleteLocal",
+            ),
+            (
+                "gateway",
+                json!({"method": "dispatch", "sig": "messageCreate", "payload": {}}),
+                "gateway.dispatch",
+            ),
+            (
+                "gateway",
+                json!({"method": "enqueue", "sig": "messageCreate", "payload": {}}),
+                "gateway.enqueue",
+            ),
+            ("commands", json!({"method": "list"}), "commands.list"),
+            (
+                "settings",
+                json!({"method": "requestRestart"}),
+                "settings.requestRestart",
+            ),
+            (
+                "settings",
+                json!({"method": "cancelRestart"}),
+                "settings.cancelRestart",
+            ),
+            (
+                "storage",
+                json!({"method": "get", "key": "k"}),
+                "storage.get",
+            ),
+            (
+                "storage",
+                json!({"method": "set", "key": "k", "value": {"a": 1}}),
+                "storage.set",
+            ),
+            (
+                "storage",
+                json!({"method": "delete", "key": "k"}),
+                "storage.delete",
+            ),
+            ("storage", json!({"method": "keys"}), "storage.keys"),
+            (
+                "secrets",
+                json!({"method": "get", "name": "n"}),
+                "secrets.get",
+            ),
+            (
+                "secrets",
+                json!({"method": "set", "name": "n", "value": "v"}),
+                "secrets.set",
+            ),
+            (
+                "secrets",
+                json!({"method": "delete", "name": "n"}),
+                "secrets.delete",
+            ),
+            (
+                "stores",
+                json!({"method": "sql", "query": "select ?", "args": ["x"]}),
+                "stores.sql",
+            ),
+            ("themes", json!({"method": "supported"}), "themes.supported"),
+            ("themes", json!({"method": "list"}), "themes.list"),
+            (
+                "themes",
+                json!({"method": "apply", "id": "dark"}),
+                "themes.apply",
+            ),
+            (
+                "themes",
+                json!({"method": "setCss", "css": "a{}"}),
+                "themes.setCss",
+            ),
+            ("themes", json!({"method": "reload"}), "themes.reload"),
+            ("themes", json!({"method": "quickCss"}), "themes.quickCss"),
+            ("themes", json!({"method": "clear"}), "themes.clear"),
+            (
+                "themes",
+                json!({"method": "openThemesDir"}),
+                "themes.openThemesDir",
+            ),
+            (
+                "themes",
+                json!({"method": "params", "id": "dark"}),
+                "themes.params",
+            ),
+            (
+                "themes",
+                json!({"method": "setParam", "id": "dark", "name": "accent", "value": "#fff"}),
+                "themes.setParam",
+            ),
+            (
+                "spotify",
+                json!({"method": "keepPlayingInVoice"}),
+                "spotify.keepPlayingInVoice",
+            ),
+            (
+                "spotify",
+                json!({"method": "keepActivityWhenIdle"}),
+                "spotify.keepActivityWhenIdle",
+            ),
+            (
+                "spotify",
+                json!({"method": "freeListenAlong"}),
+                "spotify.freeListenAlong",
+            ),
+            ("fonts", json!({"method": "supported"}), "fonts.supported"),
+            ("fonts", json!({"method": "list"}), "fonts.list"),
+            (
+                "fonts",
+                json!({"method": "set", "fonts": {"main": "A"}}),
+                "fonts.set",
+            ),
+            ("fonts", json!({"method": "clear"}), "fonts.clear"),
+            (
+                "files",
+                json!({"method": "saveAs", "suggested": "a.txt", "data": "hi"}),
+                "files.saveAs",
+            ),
+            (
+                "native",
+                json!({"method": "load", "url": "https://x/y.so", "sha256": "ab".repeat(32)}),
+                "native.load",
+            ),
+            (
+                "native",
+                json!({"method": "call", "library": 1, "name": "f", "arg": "x"}),
+                "native.call",
+            ),
+            (
+                "bridge",
+                json!({"method": "invoke", "moduleId": 1, "methodId": 2}),
+                "bridge.invoke",
+            ),
+            (
+                "log",
+                json!({"method": "info", "args": ["a", 1]}),
+                "log.info",
+            ),
+            ("phoenix", json!({"method": "platform"}), "platform"),
+            ("phoenix", json!({"method": "here"}), "here"),
+            (
+                "phoenix",
+                json!({"method": "randomBytes", "length": 16}),
+                "randomBytes",
+            ),
+            ("phoenix", json!({"method": "sleep", "ms": 10}), "sleep"),
+        ];
+        for (tool, value, expected) in table {
+            let (path, _) = call(tool, value.clone());
+            assert_eq!(path, expected, "{tool} {value}");
+        }
+
+        let (path, positional) = call("phoenix", json!({"method": "randomBytes", "length": 16}));
         assert_eq!(
-            args["path"],
-            json!("/channels/c1/messages/m1/reactions/wave%3A123/@me")
+            (path.as_str(), positional),
+            ("randomBytes", vec![json!(16)])
+        );
+
+        let (path, positional) = call("fetch", json!({"url": "https://example.com"}));
+        assert_eq!(
+            (path.as_str(), positional),
+            ("fetch", vec![json!("https://example.com")])
         );
     }
 
     #[test]
-    fn eval_maps_to_the_eval_op() {
-        let (op, args) = chain("discord_eval", json!({"code": "1+1"}));
-        assert_eq!((op.as_str(), &args), ("eval", &json!({"code": "1+1"})));
-    }
-
-    #[test]
-    fn the_three_ui_tools_map_to_the_ui_map() {
-        for tool in [
-            "discord_set_presence",
-            "discord_set_activity",
-            "discord_voice_state",
+    fn reserved_storage_and_secret_names_are_refused() {
+        for (tool, value) in [
+            (
+                "storage",
+                json!({"method": "get", "key": "sunbird-mcp-keys-index"}),
+            ),
+            (
+                "storage",
+                json!({"method": "set", "key": "sunbird-mcp-x", "value": 1}),
+            ),
+            (
+                "storage",
+                json!({"method": "delete", "key": "sunbird-mcp-x"}),
+            ),
+            (
+                "secrets",
+                json!({"method": "get", "name": "sunbird-mcp-key-hermes"}),
+            ),
+            (
+                "secrets",
+                json!({"method": "set", "name": "sunbird-mcp-key-hermes", "value": "x"}),
+            ),
+            (
+                "secrets",
+                json!({"method": "delete", "name": "sunbird-mcp-key-hermes"}),
+            ),
         ] {
-            assert!(matches!(
-                build_op(tool, &args(json!({}))).unwrap(),
-                OpSpec::Ui
-            ));
+            let error = build_op(tool, &args(value)).unwrap_err();
+            assert!(error.contains("reserved prefix"), "{tool}: {error}");
         }
     }
 
     #[test]
-    fn a_missing_argument_is_named_in_the_error() {
-        let error = build_op("discord_send_message", &args(json!({"content": "hi"})))
-            .err()
-            .expect("must fail");
-        assert!(error.contains("channel_id"), "{error}");
+    fn missing_and_invalid_arguments_are_named() {
+        let error = build_op("discord", &args(json!({"method": "get"}))).unwrap_err();
+        assert!(error.contains("path"), "{error}");
+
+        let error = build_op(
+            "discord",
+            &args(json!({"method": "voice", "action": "join"})),
+        )
+        .unwrap_err();
+        assert!(error.contains("toggleMute"), "{error}");
+
+        let error = build_op("ui", &args(json!({"method": "node", "id": "abc"}))).unwrap_err();
+        assert!(error.contains("must be a number"), "{error}");
+
+        let error = build_op("ui", &args(json!({"method": "explode"}))).unwrap_err();
+        assert!(error.contains("unknown ui method"), "{error}");
+
+        let error = build_op(
+            "phoenix",
+            &args(json!({"method": "randomBytes", "length": 0})),
+        )
+        .unwrap_err();
+        assert!(error.contains("between 1 and 65536"), "{error}");
+
+        let error =
+            build_op("phoenix", &args(json!({"method": "sleep", "ms": 3600001}))).unwrap_err();
+        assert!(error.contains("at most 3600000"), "{error}");
+
+        let error = build_op(
+            "native",
+            &args(json!({"method": "load", "url": "http://x", "sha256": "ab".repeat(32)})),
+        )
+        .unwrap_err();
+        assert!(error.contains("https://"), "{error}");
+
+        let error = build_op("fetch", &args(json!({}))).unwrap_err();
+        assert!(error.contains("url"), "{error}");
+
+        let error = build_op("eval", &args(json!({}))).unwrap_err();
+        assert!(error.contains("code"), "{error}");
+
+        let error = build_op("nope", &args(json!({}))).unwrap_err();
+        assert!(error.contains("unknown tool"), "{error}");
     }
 
     #[test]
-    fn destructive_and_eval_descriptions_are_honest() {
-        let tools = all();
-        let delete = tools
-            .iter()
-            .find(|tool| tool.name == "discord_delete_message")
-            .unwrap();
-        let delete_text = delete.description.as_deref().unwrap().to_string();
-        assert!(
-            delete_text.to_lowercase().contains("permanent"),
-            "{delete_text}"
+    fn eval_maps_to_the_eval_op_and_is_marked_destructive() {
+        let spec = spec("eval", json!({"code": "1 + 1"}));
+        assert_eq!((spec.op, spec.args), ("eval", json!({"code": "1 + 1"})));
+        let eval = all().into_iter().find(|tool| tool.name == "eval").unwrap();
+        assert_eq!(eval.annotations.unwrap().destructive_hint, Some(true));
+        assert!(eval
+            .description
+            .as_deref()
+            .unwrap()
+            .to_lowercase()
+            .contains("arbitrary"));
+    }
+
+    #[test]
+    fn timeouts_fit_the_method() {
+        assert_eq!(
+            spec("discord", json!({"method": "me"})).timeout,
+            DISCORD_TIMEOUT
         );
-
-        let eval = tools
-            .iter()
-            .find(|tool| tool.name == "discord_eval")
-            .unwrap();
-        let eval_text = eval.description.as_deref().unwrap().to_lowercase();
-        for word in ["arbitrary", "session", "bypass"] {
-            assert!(
-                eval_text.contains(word),
-                "eval description misses {word}: {eval_text}"
-            );
-        }
+        assert_eq!(
+            spec("discord", json!({"method": "voice", "action": "leave"})).timeout,
+            DISCORD_TIMEOUT
+        );
+        assert_eq!(
+            spec(
+                "files",
+                json!({"method": "saveAs", "suggested": "a", "data": "x"})
+            )
+            .timeout,
+            FILES_TIMEOUT
+        );
+        assert_eq!(
+            spec("phoenix", json!({"method": "here"})).timeout,
+            CALL_TIMEOUT
+        );
+        assert_eq!(
+            spec(
+                "native",
+                json!({"method": "load", "url": "https://x/y", "sha256": "ab".repeat(32)})
+            )
+            .timeout,
+            NATIVE_LOAD_TIMEOUT
+        );
+        assert_eq!(
+            spec("discord", json!({"method": "authorize", "options": {}})).timeout,
+            AUTHORIZE_TIMEOUT
+        );
     }
 }

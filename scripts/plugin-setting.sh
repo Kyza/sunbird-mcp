@@ -4,10 +4,10 @@
 # Needed because pressing "Edit" on a setting segfaults Sunbird on this build
 # (errmon-native-crash.json records code 11 in the settings modal).
 #
-#   ./scripts/plugin-setting.sh secret <value>       set the bridge secret
-#   ./scripts/plugin-setting.sh --on discord_react   switch a tool on
-#   ./scripts/plugin-setting.sh --off discord_react  switch it off
-#   ./scripts/plugin-setting.sh --press reconnect    press a button
+#   ./scripts/plugin-setting.sh key_name hermes        name the next API key
+#   ./scripts/plugin-setting.sh --press generate_key  generate and copy a key
+#   ./scripts/plugin-setting.sh --press show_keys     list keys (Copy/Revoke/Generate)
+#   ./scripts/plugin-setting.sh --press restart_bridge
 #
 # Requires the debug shell: open DevTools once (Settings → Sunbird → Open DevTools).
 set -euo pipefail

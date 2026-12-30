@@ -1,7 +1,8 @@
 // What Sunbird reads without running the plugin: build.mjs writes these fields as the `// @` banner.
 export default {
-  description: "Control Discord from a local MCP bridge",
-  version: "0.3.0",
+  description: "Control Discord through Sunbird's plugin API from a local MCP server",
+  version: "0.4.0",
   author: "tester",
-  permissions: ["http", "discord", "hooks"],
+  minSunbird: "2026.12.27",
+  permissions: ["hooks", "files", "native"],
 } satisfies Phoenix.Manifest;

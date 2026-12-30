@@ -2,7 +2,7 @@
   "name": "sunbird-mcp-plugin",
   "private": true,
   "type": "module",
-  "version": "0.2.0",
+  "version": "0.4.0",
   "scripts": {
     "build": "node build.mjs",
     "typecheck": "tsc --noEmit",
@@ -13,7 +13,6 @@
     "typescript": "^7.0.2"
   },
   "dependencies": {
-    "@noble/ciphers": "^2.5.0",
     "@noble/hashes": "^2.5.0"
   }
 }

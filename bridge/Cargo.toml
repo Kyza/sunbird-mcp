@@ -1,13 +1,17 @@
 [package]
 name = "sunbird-mcp"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 axum = "0.8"
 rmcp = { version = "3.12", features = ["transport-streamable-http-server"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+sha2 = "0.11"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "sync", "time"] }
 
 [dev-dependencies]

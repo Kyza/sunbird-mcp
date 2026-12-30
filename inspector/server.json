@@ -3,7 +3,7 @@
   "name": "dev.sunbird-mcp/sunbird-mcp",
   "title": "sunbird-mcp",
   "description": "Control your Discord through a local Sunbird plugin, as your signed-in self.",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "remotes": [
     {
       "type": "streamable-http",

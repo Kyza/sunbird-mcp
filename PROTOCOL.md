@@ -1,146 +1,173 @@
 # Wire protocol
 
-Two directions. Neither side may invent a field the other does not send.
+Two contracts:
 
-## Plugin → Bridge
+1. **Native ABI** between Sunbird and the native bridge (`bridge/`), loaded by the JS plugin with
+   `phoenix.native.load(url, sha256)`.
+2. **MCP over HTTP** between MCP clients and the loopback server the native bridge hosts.
 
-All on `http://127.0.0.1:8787` (port overridable). Every request carries
-`X-Bridge-Secret: <secret>`; a wrong or missing secret is `401` and the plugin stops retrying.
+Neither side may invent a field the other does not send.
 
+## 1. Native ABI
+
+Sunbird loads the cdylib and calls `sunbird_native_init`; the plugin then calls the other exports
+through `phoenix.native.call(libraryId, name, arg)`. The Sunbird `Call` signature is:
+
+```c
+void name(const u8 *arg, usize len, void (*reply)(void *slot, const u8 *bytes, usize len), void *slot);
 ```
-GET  /next?wait=10        → 200 {id, tool, switch, op, args}  |  204 (nothing within `wait` seconds)
-POST /result              {id, ok, value?, error?}            → 200 {}
-POST /switches            {switches: ["read_messages", ...]}  → 200 {}
-GET  /health              → 200 {plugin: bool, switches: [...]}
-```
 
-`wait` is capped server-side at 10s (Sunbird aborts a stalled request after 15s).
+Arguments and replies are UTF-8 JSON. Every export replies exactly once.
 
-The plugin reports its enabled switches with `POST /switches` when the chain arms and on every settings
-change, and repeats the set as `?switches=a,b,c` on each `/next` so the bridge stays current even after a
-bridge restart.
-
-## Bridge → Plugin (inside an Op)
-
-`op` is one of:
-
-| op | args | value |
+| Export | Argument | Reply |
 |---|---|---|
-| `http` | `{method, path, body?}` | `{status, body}` — `path` is Discord-API-relative, e.g. `/channels/1/messages` |
-| `ui.find` | `{match}` | `[nodeId, ...]` |
-| `ui.node` | `{id}` | NodeInfo or null |
-| `ui.tree` | `{from?, depth?}` | `[{id, kind, accessibilityId, parent, children}, ...]` |
-| `ui.dispatch` | `{node, event, payload?}` | `bool` |
-| `ui.patchProps` | `{match, patch}` | `bool` |
-| `eval` | `{code}` | whatever the code returns, JSON-stringified; promises awaited |
+| `sunbird_native_init` (called by Sunbird) | `*const SunbirdApi` (ignored) | `i32` — `0` |
+| `sunbird_native_unload` (called by Sunbird) | — | stops the HTTP server |
+| `sunbird_mcp_start` | `{port?: number, keys: [{name?: string, verifier: string}]}` | `{ok: true, port, url, keys}` or `{ok: false, error}` |
+| `sunbird_mcp_set_keys` | `{keys: [{name?: string, verifier: string}]}` | `{ok: true, count}` or `{ok: false, error}` |
+| `sunbird_mcp_next` | ignored | one Op `{id, tool, op, args}`, or `null` when none is queued |
+| `sunbird_mcp_result` | `{id, ok, value?, error?}` | `{ok: true}` or `{ok: false, error}` |
+| `sunbird_mcp_status` | ignored | `{ok: true, running: boolean, port: number \| null, keys: number}` |
+| `sunbird_mcp_stop` | ignored | `{ok: true}` |
 
-The plugin refuses any Op whose `switch` is off, with
-`{"error": "tool <name> is switched off in the Sunbird plugin settings (switch: <switch>)"}`. The
-The Tool→switch map is the bridge's; the plugin only reads `settings[<switch>]`. The `eval` Op
-carries the `eval` switch; while that one is on, every other switch is moot.
+- `port` defaults to `8787`; the server always binds `127.0.0.1`.
+- `verifier` is a lowercase 64-digit hex SHA-256 of the UTF-8 API-key string. The bridge keeps only
+  verifiers, never raw keys. `name` is 1–64 characters and defaults to `key-N`.
+- One Op is in flight at a time. The plugin polls `sunbird_mcp_next`, executes it, and reports the
+  answer with `sunbird_mcp_result` before polling again. The plugin loop uses `phoenix.sleep(20)` when
+  the queue is empty.
+- An Op is `{"id": string, "tool": string, "op": "call" | "eval", "args": object}`.
+  - `op: "call"`: `args` is `{"path": "<dotted phoenix path>", "args": [positional arguments], "response"?: "text" | "base64"}`.
+    The plugin resolves `path` from the `phoenix` global and calls it with `this` bound to the owning
+    namespace object. Examples: `"discord.get"`, `"ui.node"`, `"storage.get"`, `"phoenix.here"`,
+    `"fetch"`, `"log.info"`.
+  - `op: "eval"`: `args` is `{"code": string}`.
+- The plugin's answer is `{"id", "ok": true, "value": <JSON>}` or
+  `{"id", "ok": false, "error": "<message>"}`.
+- `sunbird_native_unload` and `sunbird_mcp_stop` are idempotent; a reload starts a fresh server on the
+  same port.
+- There is no `/next`, `/result`, `/switches`, `X-Bridge-Secret` or bridge secret file. The plugin is
+  the only holder of the raw API keys; the bridge receives only the verifiers above.
 
-## Tools
+## 2. MCP over HTTP
 
-Each Tool belongs to exactly one switch (the map above) and maps to one Op. Switched-off Tools are
-hidden from `tools/list`.
+### Auth
 
-### Switches
+Every request to `/mcp` and `/health` must carry:
 
-The map lives in the bridge; the plugin gates on the name it receives. A switch turned off hides every
-Tool it covers.
+```
+Authorization: Bearer <API key>
+```
 
-| Switch | Tools |
+The bridge computes SHA-256 of the token and compares it in constant time against every registered
+verifier. A missing, empty or unknown key gets:
+
+```
+HTTP/1.1 401 Unauthorized
+WWW-Authenticate: Bearer
+Content-Type: application/json
+
+{"error":"unauthorized"}
+```
+
+With no registered keys every request is refused (fail closed). Keys can be replaced at any time with
+`sunbird_mcp_set_keys`.
+
+### Endpoints
+
+```
+POST /mcp    MCP Streamable HTTP (rmcp, with_json_response(true))
+GET  /health → 200 {"ok":true,"port":<u16>,"keys":<usize>,"tools":19}
+```
+
+Both endpoints are behind the Bearer check and bound to `127.0.0.1` only.
+
+### MCP Tools
+
+One Tool per Sunbird `phoenix` namespace (19 in total). Multi-method Tools take `method` (the exact
+JS method name) plus the JS API's named arguments. `bridge/src/tools.rs` is the authority for the
+exact method enums, required arguments, validation and timeouts.
+
+| Tool | Methods / shape |
 |---|---|
-| `read_messages` | `discord_get_messages`, `discord_search_messages` |
-| `read_channels` | `discord_get_conversations`, `discord_get_channels`, `discord_get_channel` |
-| `read_guilds` | `discord_get_guilds`, `discord_get_guild` |
-| `read_users` | `discord_get_user` |
-| `send` | `discord_send_message`, `discord_reply` |
-| `edit` | `discord_edit_message` |
-| `delete` | `discord_delete_message` |
-| `react` | `discord_react`, `discord_mark_read` |
-| `presence` | `discord_set_presence`, `discord_set_activity`, `discord_voice_state` |
-| `eval` | `discord_eval` |
+| `discord` | `authorize(options)`, `me()`, `voice(action)`, `request(path, init?)`, `get(path, init?)`, `delete(path, init?)`, `post(path, body?, init?)`, `put(path, body?, init?)`, `patch(path, body?, init?)` |
+| `ui` | `root()`, `node(id)`, `find(match)`, `findDown(root, match, maxDepth?)`, `dispatch(node, event, payload?)`, `patchProps(match, patch, options?)`, `update(node, patch)`, `tree(from?, depth?)` (MCP helper, not a Sunbird method) |
+| `messages` | `addLocal(channelId, content, options?)`, `updateLocal(message)`, `deleteLocal(channelId, id)` |
+| `gateway` | `dispatch(sig, payload)`, `enqueue(sig, payload)` |
+| `commands` | `list()` |
+| `settings` | `requestRestart()`, `cancelRestart()` |
+| `storage` | `get(key)`, `set(key, value)`, `delete(key)`, `keys()` |
+| `secrets` | `get(name)`, `set(name, value)`, `delete(name)` |
+| `stores` | `sql(query, ...args)` (arguments are the `args` array) |
+| `themes` | `supported()`, `list()`, `apply(id)`, `setCss(css)`, `reload()`, `quickCss()`, `clear()`, `openThemesDir()`, `params(id)`, `setParam(id, name, value)` |
+| `spotify` | `keepPlayingInVoice()`, `keepActivityWhenIdle()`, `freeListenAlong()` |
+| `fonts` | `supported()`, `list()`, `set(fonts)`, `clear()` |
+| `files` | `saveAs(suggested, data)` |
+| `native` | `load(url, sha256)`, `call(library, name, arg?)` |
+| `bridge` | `invoke(moduleId, methodId, args?, body?)` |
+| `log` | `debug(...args)`, `info(...args)`, `warn(...args)`, `error(...args)` (arguments are the `args` array) |
+| `phoenix` | `platform()`, `here()`, `randomBytes(length)`, `sleep(ms)` |
+| `fetch` | `phoenix.fetch(url, init?)` — arguments `url`, optional `init`, optional `response` |
+| `eval` | `{code}` — runs JavaScript with `phoenix` in scope; escape hatch, bypasses every convention below |
 
-### Output — compact JSON, whitelisted
+#### Bytes
 
-Every answer is JSON. Plural Tools answer an envelope of whitelisted Rows; Detail Tools answer the
-entity whole; writes one small object; failures one `{"error": …}`. Enum numbers become words where the number would mean nothing to a
-caller; timestamps stay as Discord's RFC3339, untruncated; content is untruncated.
-
-Plural envelope, always the same shape:
+JSON cannot carry `Uint8Array`. Anywhere the JS API expects bytes, pass:
 
 ```json
-{"rows": [ … ], "more": null}
-{"rows": [ … ], "more": {"after": "<last row id>", "remaining": 114}}
+{"$bytes_base64": "<standard base64>"}
 ```
 
-At most 100 Rows per answer. Discord has no cursor for `/users/@me/guilds` or `/users/@me/channels`;
-the bridge fetches once and slices from `after`, so the whole list is one API call.
+The plugin decodes these markers recursively before calling `phoenix.<path>`. For `init` objects,
+`body_base64` is accepted as a shortcut for `body: {"$bytes_base64": ...}`; `body` and `body_base64`
+may not both be present. Sunbird sends a `Uint8Array` body verbatim and does **not** add a
+`Content-Type`, so multipart requests must set `Content-Type: multipart/form-data; boundary=...` in
+`init.headers`.
 
-| Tool | Row / object |
+#### FetchResponse answers
+
+`discord.*` HTTP methods and `fetch` return a Sunbird `FetchResponse` (`status`, `ok`, `text()`,
+`json()`, `bytes()`). The plugin answers:
+
+- default (`response` omitted or `"json"`): `{"status", "ok", "body"}` where `body` is the parsed
+  JSON, or the text if it is not JSON, or `null` for an empty body.
+- `"response": "text"`: `{"status", "ok", "text"}`.
+- `"response": "base64"`: `{"status", "ok", "bytes_base64"}` from `FetchResponse.bytes()`.
+
+Other return values are JSON-encoded: `Uint8Array` → `{"$bytes_base64": "..."}`, a function
+(Remover/handle) → `true`, `undefined` → `null`.
+
+#### Reserved names
+
+`storage` and `secrets` refuse names beginning with `sunbird-mcp-`. The plugin stores its own key
+index under `sunbird-mcp-keys-index` and key values under `sunbird-mcp-key-<slug>`. `eval` can still
+reach them by design.
+
+#### Timeouts
+
+| Tool / method | Timeout |
 |---|---|
-| `discord_get_conversations` | `{id, type, name, recipients, last_message_id}` — `type` is `dm` or `group`; `recipients[]` is `{id, username, global_name}`; `last_message_id` is the newest message in the channel |
-| `discord_get_guilds` | `{id, name, owner}` |
-| `discord_get_channels` (guild_id) | `{id, name, type, parent}` — `type` is `text`, `voice`, `announcement`, `stage`, `forum` or `media`; categories omitted |
-| `discord_get_messages` (channel_id, limit, before) | `{id, author, content, timestamp, edited_timestamp, reply_to, attachments, reactions}` |
-| `discord_search_messages` (guild_id, content, limit) | the same object plus `channel_id` |
-| `discord_get_user` (user_id, [guild_id]) | the user object whole; see below |
-| `discord_get_guild` (guild_id) | the guild object whole, `?with_counts=true` |
-| `discord_get_channel` (channel_id) | the channel object whole |
+| default | 30 s |
+| `discord.*`, `fetch` | 60 s |
+| `discord.authorize` | 600 s |
+| `files.saveAs` | 600 s |
+| `native.load` | 120 s |
 
-Detail Tools take no whitelist:
+When no plugin answer arrives in time the Tool call fails with
+`no Sunbird plugin answered within Ns; check that Discord and Sunbird are running and the sunbird-mcp
+plugin is enabled`.
 
-```
-discord_get_user    → {"user": <GET /users/{id}>, "member": <member object> | null}
-discord_get_guild   → <GET /guilds/{id}?with_counts=true>
-discord_get_channel → <GET /channels/{id}>
-```
-
-`member` is fetched only when `guild_id` is given, and is `null` when the session may not read it — a
-detail call never fails because half of it is forbidden.
-
-Nested shapes, used above:
-
-- `author`: `{id, username, global_name}`
-- `reply_to`: `null`, or `{id, author, content}` taken from `referenced_message` — a reply's own
-  `content` is empty, so this is where its text lives
-- `attachments[]`: `{filename, url, content_type, size}`
-- `reactions[]`: `{emoji, count, me}`
-
-### Writes
-
-| Tool | Answer |
-|---|---|
-| `discord_send_message`, `discord_reply` | `{id, channel_id}` |
-| `discord_edit_message` | `{id, edited_timestamp}` |
-| `discord_delete_message` | `{deleted: <message_id>}` |
-| `discord_react` | `{emoji, message_id}` |
-| `discord_mark_read` | `{read_up_to: <message_id>}` |
-
-### Failures
-
-`{"error": "<Discord's message>", "code": <code>}`, e.g. `{"error": "Missing Access", "code": 50001}`.
-A switched-off Tool answers
-`{"error": "tool <name> is switched off in the Sunbird plugin settings (switch: <switch>)"}` with no
-code — the same text the plugin uses when it refuses, so a caller cannot tell which side said no. UI Tools answer `{"error": "no UI map entry for <tool>; run the probe and fill ui.json"}`
-when `ui.json` lacks their entry — never a guess.
-
-## UI map (provisional shape)
-
-`ui.json` is filled by the probe, not by hand-waving. Current shape, one entry per client-side Tool:
-
-```json
-{ "presence": { "op": "ui.dispatch", "args": { "node": 7, "event": "press" } } }
-```
-
-Known gap, to be settled by the probe: the args are fixed, so `discord_voice_state` cannot yet take a
-channel id from the model. When the probe shows which node a channel row is, the entry grows argument
-substitution (`{{channel_id}}`) and this section is rewritten.
-
-## Files
+## Files on disk
 
 ```
-~/.config/sunbird-mcp/secret   0600, generated on first run, printed once
-~/.config/sunbird-mcp/ui.json  UI map, absent until the probe fills it
+~/.local/share/discord-phoenix/sunbird/native/<sha256>.so   Sunbird's cached native library copy
+~/.local/share/discord-phoenix/sunbird/plugins/sunbird-mcp.js  the built Bundle, installed by the user
+```
+
+Plugin-internal storage (through Sunbird, not a file this repo writes directly):
+
+```
+phoenix.storage["sunbird-mcp-keys-index"]   [{name, slug, createdAt}] (no key material)
+phoenix.secrets["sunbird-mcp-key-<slug>"]   raw API key, when the system keychain is available
+phoenix.storage["sunbird-mcp-key-<slug>"]   fallback raw key only when phoenix.secrets is unavailable
 ```
