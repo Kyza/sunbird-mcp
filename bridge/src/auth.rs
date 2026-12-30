@@ -113,6 +113,44 @@ mod tests {
     }
 
     #[test]
+    fn constant_time_compare_matches_only_equal_bytes() {
+        assert!(ct_eq(b"abc", b"abc"));
+        assert!(!ct_eq(b"abc", b"abd"));
+        assert!(!ct_eq(b"abc", b"ab"));
+        assert!(!ct_eq(b"", b"a"));
+        assert!(ct_eq(b"", b""));
+    }
+
+    #[test]
+    fn verify_checks_every_verifier_and_keeps_the_first_match() {
+        let first = key("first", "sbmcp_same");
+        let second = key("second", "sbmcp_same");
+        assert_eq!(
+            verify(&[first, second], "sbmcp_same"),
+            Some("first".to_string())
+        );
+        assert_eq!(verify(&[], "sbmcp_same"), None);
+    }
+
+    #[test]
+    fn normalize_counts_unicode_names_by_character() {
+        let name = "🔑".repeat(64);
+        let keys = normalize(vec![RawKey {
+            name: Some(name.clone()),
+            verifier: "ab".repeat(32),
+        }])
+        .unwrap();
+        assert_eq!(keys[0].name, name);
+
+        let rejected = normalize(vec![RawKey {
+            name: Some("🔑".repeat(65)),
+            verifier: "ab".repeat(32),
+        }])
+        .unwrap_err();
+        assert!(rejected.contains("longer than 64"), "{rejected}");
+    }
+
+    #[test]
     fn normalize_names_defaults_and_validates_verifiers() {
         let keys = normalize(vec![
             RawKey {

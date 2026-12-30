@@ -8,6 +8,7 @@ import {
   listKeys,
   loadKeys,
   maskKey,
+  redactSecrets,
   revokeKey,
 } from "./keys";
 
@@ -24,13 +25,18 @@ function closePage(): void {
   }
 }
 
-function copyText(text: string, what: string): void {
-  if (typeof phoenix.ui?.copy === "function") {
-    phoenix.ui.copy(text);
-    if (typeof phoenix.ui?.toast === "function") phoenix.ui.toast(`Copied ${what}`);
-  } else {
-    phoenix.log.warn(`sunbird-mcp: clipboard is unavailable; open Show API keys to read ${what}`);
+function copyText(text: string, what: string): boolean {
+  try {
+    if (typeof phoenix.ui?.copy === "function") {
+      phoenix.ui.copy(text);
+      if (typeof phoenix.ui?.toast === "function") phoenix.ui.toast(`Copied ${what}`);
+      return true;
+    }
+    phoenix.log.warn(`sunbird-mcp: clipboard is unavailable; could not copy ${what}`);
+  } catch (err) {
+    phoenix.log.warn(`sunbird-mcp: could not copy ${what}: ${redactSecrets(errorText(err))}`);
   }
+  return false;
 }
 
 async function generateFromSettings(): Promise<void> {
@@ -42,7 +48,9 @@ async function generateFromSettings(): Promise<void> {
       `sunbird-mcp: generated API key "${record.name}" (${keyringInUse() ? "system keychain" : "plugin storage"})`,
     );
   } catch (err) {
-    phoenix.log.error(`sunbird-mcp: could not generate an API key: ${errorText(err)}`);
+    phoenix.log.error(
+      `sunbird-mcp: could not generate an API key: ${redactSecrets(errorText(err))}`,
+    );
   }
 }
 
@@ -54,8 +62,15 @@ async function revokeFromPage(slug: string): Promise<void> {
     }
     await openKeysPage();
   } catch (err) {
-    phoenix.log.error(`sunbird-mcp: could not revoke the API key: ${errorText(err)}`);
+    phoenix.log.error(
+      `sunbird-mcp: could not revoke the API key: ${redactSecrets(errorText(err))}`,
+    );
   }
+}
+
+async function generateFromPage(): Promise<void> {
+  await generateFromSettings();
+  await openKeysPage();
 }
 
 export async function openKeysPage(): Promise<void> {
@@ -95,8 +110,9 @@ export async function openKeysPage(): Promise<void> {
             label: `Copy ${record.name}`,
             primary: true,
             onPress: () => {
-              copyText(record.key, `API key "${record.name}"`);
-              phoenix.log.info(`sunbird-mcp: copied API key "${record.name}"`);
+              if (copyText(record.key, `API key "${record.name}"`)) {
+                phoenix.log.info(`sunbird-mcp: copied API key "${record.name}"`);
+              }
             },
           },
           {
@@ -115,14 +131,16 @@ export async function openKeysPage(): Promise<void> {
         {
           label: "Generate another key",
           onPress: () => {
-            void generateFromSettings();
+            void generateFromPage();
           },
         },
       ],
     });
     openPage = phoenix.ui.openPage({ title: "sunbird-mcp API keys", sections });
   } catch (err) {
-    phoenix.log.error(`sunbird-mcp: could not open the API key page: ${errorText(err)}`);
+    phoenix.log.error(
+      `sunbird-mcp: could not open the API key page: ${redactSecrets(errorText(err))}`,
+    );
   }
 }
 

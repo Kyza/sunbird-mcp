@@ -37,6 +37,8 @@ export function makeBridge(options = {}) {
     ops: [],
     results: [],
     logs: { debug: [], info: [], warn: [], error: [] },
+    randomCalls: [],
+    secretCalls: [],
     copied: [],
     toasts: [],
     pages: [],
@@ -69,16 +71,39 @@ export function makeBridge(options = {}) {
     },
   };
 
+  const checkSecretName = (name) => {
+    if (typeof name !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(name)) {
+      throw new Error(`invalid secret name: ${name}`);
+    }
+  };
+  const checkSecretValue = (value) => {
+    if (
+      typeof value !== "string" ||
+      value.length === 0 ||
+      value.includes("\0") ||
+      Buffer.byteLength(value, "utf8") > 1024
+    ) {
+      throw new Error("invalid secret value");
+    }
+  };
+
   b.secrets = {
     async get(name) {
+      b.secretCalls.push({ method: "get", name });
+      checkSecretName(name);
       if (!b.secretsWorks) throw new Error("no system keychain");
       return b.secretsData[name] ?? null;
     },
     async set(name, value) {
+      b.secretCalls.push({ method: "set", name });
+      checkSecretName(name);
+      checkSecretValue(value);
       if (!b.secretsWorks) throw new Error("no system keychain");
       b.secretsData[name] = value;
     },
     async delete(name) {
+      b.secretCalls.push({ method: "delete", name });
+      checkSecretName(name);
       if (!b.secretsWorks) throw new Error("no system keychain");
       delete b.secretsData[name];
     },
@@ -162,6 +187,8 @@ export function makeBridge(options = {}) {
     },
     native,
     randomBytes(length) {
+      b.randomCalls.push(length);
+      if (options.randomBytes) return options.randomBytes(length);
       return new Uint8Array(length).fill(0xab);
     },
     sleep(_ms) {

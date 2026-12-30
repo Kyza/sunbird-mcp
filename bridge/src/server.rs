@@ -219,6 +219,16 @@ mod tests {
         assert!(!authorized(&state, &headers));
     }
 
+    #[test]
+    fn an_empty_key_list_refuses_every_request() {
+        let state = AppState::new(8787, Vec::new());
+        let mut headers = HeaderMap::new();
+        headers.insert(header::AUTHORIZATION, "Bearer anything".parse().unwrap());
+        assert!(!authorized(&state, &headers));
+        headers.remove(header::AUTHORIZATION);
+        assert!(!authorized(&state, &headers));
+    }
+
     #[tokio::test]
     async fn unknown_tools_and_bad_arguments_are_tool_errors() {
         let chain = Arc::new(Chain::default());
