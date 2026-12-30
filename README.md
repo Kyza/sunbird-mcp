@@ -109,11 +109,14 @@ mcp_servers:
 The server is bound to `127.0.0.1` only. `GET /health` also requires the key and answers
 `{"ok":true,"port":...,"keys":...,"tools":19}`.
 
-MCP has no port discovery: each server binds a port it chooses and each client is configured with
-the URL. The plugin uses fixed port `8787`, which is fine for one local instance. If that port is
-occupied, the native server fails with `could not bind 127.0.0.1:8787: …`; the native
-`sunbird_mcp_start` export accepts any port (and `0` for an ephemeral one), but changing it would
-also require changing every MCP client's configured URL.
+MCP has no port discovery: each server binds a port and each client is configured with the URL.
+The plugin has a **Bridge Port** setting (number, default `8787`, range `0`–`65535`); changing it
+restarts the native bridge. `0` asks the OS for an ephemeral port and works at the bridge level (the
+actual URL is returned by `sunbird_mcp_start`, logged, and shown in **Show API Keys**). However, T3
+Code and most MCP clients keep a static URL in their config, so after an ephemeral restart or any
+port change they get connection refused until their configured URL is updated to the reported
+`http://127.0.0.1:<port>/mcp`. That is why the default stays `8787`. If a fixed port is occupied the
+log says `could not bind 127.0.0.1:<port>: …`; pick another port (or `0`) and update the clients.
 
 ## Tools
 

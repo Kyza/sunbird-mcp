@@ -1,9 +1,8 @@
 // Entry: the host's only argument is `phoenix`, so it stays a free identifier — never import or
 // shadow it. Loading the keys first means the native bridge starts with its real verifier list.
-import { startBridge, stopBridge } from "./bridge";
+import { setBridgePort, startBridge, stopBridge, updateBridgeKeys } from "./bridge";
 import { errorText, loadKeys, setOnKeysChanged } from "./keys";
 import { settings } from "./settings";
-import { updateBridgeKeys } from "./bridge";
 
 void settings; // keeps the settings definition in the bundle
 
@@ -15,6 +14,7 @@ setOnKeysChanged(() => updateBridgeKeys());
 
 void (async () => {
   try {
+    setBridgePort(Number(settings.port ?? 8787));
     await loadKeys();
     await startBridge();
   } catch (err) {

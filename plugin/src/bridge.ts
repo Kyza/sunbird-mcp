@@ -6,14 +6,29 @@ import { run } from "./ops";
 declare const __SUNBIRD_MCP_NATIVE_URL__: string;
 declare const __SUNBIRD_MCP_NATIVE_SHA256__: string;
 
-export const BRIDGE_PORT = 8787;
+export const DEFAULT_BRIDGE_PORT = 8787;
 
+let bridgePort = DEFAULT_BRIDGE_PORT;
+let boundPort: number | null = null;
+let boundUrl: string | null = null;
 let libraryId: number | null = null;
 let running = false;
 let starting = false;
 let stopped = false;
 let generation = 0;
 let failures = 0;
+
+/** Sets the port the native bridge binds; 0 asks the OS for an ephemeral port. */
+export function setBridgePort(port: number): number {
+  if (!Number.isInteger(port) || port < 0 || port > 65535) {
+    phoenix.log.warn(
+      `sunbird-mcp: ignoring invalid bridge port ${String(port)}; keeping ${bridgePort}`,
+    );
+    return bridgePort;
+  }
+  bridgePort = port;
+  return bridgePort;
+}
 
 type NativeReply = { ok?: boolean; error?: string; [key: string]: unknown };
 
@@ -132,21 +147,29 @@ export async function startBridge(): Promise<void> {
     }
     const reply = callNative(
       "sunbird_mcp_start",
-      JSON.stringify({ port: BRIDGE_PORT, keys: verifiers() }),
+      JSON.stringify({ port: bridgePort, keys: verifiers() }),
     );
     if (!reply || reply.ok !== true) {
       throw new Error(reply?.error ?? "the native bridge did not start");
     }
     running = true;
     failures = 0;
+    boundPort = typeof reply.port === "number" ? reply.port : bridgePort;
+    boundUrl =
+      typeof reply.url === "string" ? reply.url : `http://127.0.0.1:${boundPort}/mcp`;
+    if (bridgePort === 0) {
+      phoenix.log.warn(
+        `sunbird-mcp: ephemeral bridge port ${boundPort}; MCP clients must be pointed at ${boundUrl} after every restart`,
+      );
+    }
     const myGeneration = ++generation;
-    phoenix.log.info(
-      `sunbird-mcp: native bridge listening on ${String(reply.url ?? `http://127.0.0.1:${BRIDGE_PORT}/mcp`)}`,
-    );
+    phoenix.log.info(`sunbird-mcp: native bridge listening on ${boundUrl}`);
     void loop(myGeneration);
   } catch (err) {
     libraryId = null;
     running = false;
+    boundPort = null;
+    boundUrl = null;
     phoenix.log.error(`sunbird-mcp: could not start the native bridge: ${brief(errorText(err))}`);
   } finally {
     starting = false;
@@ -170,6 +193,8 @@ export function stopBridge(): void {
   stopped = true;
   running = false;
   generation++;
+  boundPort = null;
+  boundUrl = null;
   if (libraryId !== null) {
     try {
       callNative("sunbird_mcp_stop");
@@ -182,10 +207,19 @@ export function stopBridge(): void {
 export function bridgeStatus(): {
   running: boolean;
   port: number;
+  requestedPort: number;
+  url: string;
   library: number | null;
   keys: number;
 } {
-  return { running, port: BRIDGE_PORT, library: libraryId, keys: verifiers().length };
+  return {
+    running,
+    port: boundPort ?? bridgePort,
+    requestedPort: bridgePort,
+    url: boundUrl ?? `http://127.0.0.1:${bridgePort}/mcp`,
+    library: libraryId,
+    keys: verifiers().length,
+  };
 }
 
 /** Stops the loopback server (if any) and starts it again on the same port. */

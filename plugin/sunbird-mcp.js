@@ -939,13 +939,26 @@
   }
 
   // src/bridge.ts
-  var BRIDGE_PORT = 8787;
+  var DEFAULT_BRIDGE_PORT = 8787;
+  var bridgePort = DEFAULT_BRIDGE_PORT;
+  var boundPort = null;
+  var boundUrl = null;
   var libraryId = null;
   var running = false;
   var starting = false;
   var stopped = false;
   var generation = 0;
   var failures = 0;
+  function setBridgePort(port) {
+    if (!Number.isInteger(port) || port < 0 || port > 65535) {
+      phoenix.log.warn(
+        `sunbird-mcp: ignoring invalid bridge port ${String(port)}; keeping ${bridgePort}`
+      );
+      return bridgePort;
+    }
+    bridgePort = port;
+    return bridgePort;
+  }
   function callNative(name, arg) {
     if (libraryId === null) throw new Error("the native bridge is not loaded");
     const native = phoenix.native;
@@ -1043,21 +1056,28 @@
       }
       const reply = callNative(
         "sunbird_mcp_start",
-        JSON.stringify({ port: BRIDGE_PORT, keys: verifiers() })
+        JSON.stringify({ port: bridgePort, keys: verifiers() })
       );
       if (!reply || reply.ok !== true) {
         throw new Error(reply?.error ?? "the native bridge did not start");
       }
       running = true;
       failures = 0;
+      boundPort = typeof reply.port === "number" ? reply.port : bridgePort;
+      boundUrl = typeof reply.url === "string" ? reply.url : `http://127.0.0.1:${boundPort}/mcp`;
+      if (bridgePort === 0) {
+        phoenix.log.warn(
+          `sunbird-mcp: ephemeral bridge port ${boundPort}; MCP clients must be pointed at ${boundUrl} after every restart`
+        );
+      }
       const myGeneration = ++generation;
-      phoenix.log.info(
-        `sunbird-mcp: native bridge listening on ${String(reply.url ?? `http://127.0.0.1:${BRIDGE_PORT}/mcp`)}`
-      );
+      phoenix.log.info(`sunbird-mcp: native bridge listening on ${boundUrl}`);
       void loop(myGeneration);
     } catch (err) {
       libraryId = null;
       running = false;
+      boundPort = null;
+      boundUrl = null;
       phoenix.log.error(`sunbird-mcp: could not start the native bridge: ${brief(errorText(err))}`);
     } finally {
       starting = false;
@@ -1078,6 +1098,8 @@
     stopped = true;
     running = false;
     generation++;
+    boundPort = null;
+    boundUrl = null;
     if (libraryId !== null) {
       try {
         callNative("sunbird_mcp_stop");
@@ -1086,7 +1108,14 @@
     }
   }
   function bridgeStatus() {
-    return { running, port: BRIDGE_PORT, library: libraryId, keys: verifiers().length };
+    return {
+      running,
+      port: boundPort ?? bridgePort,
+      requestedPort: bridgePort,
+      url: boundUrl ?? `http://127.0.0.1:${bridgePort}/mcp`,
+      library: libraryId,
+      keys: verifiers().length
+    };
   }
   async function restartBridge() {
     phoenix.log.info("sunbird-mcp: restarting the native bridge");
@@ -1277,7 +1306,7 @@
       {
         type: "code",
         title: "Bridge Status",
-        text: `${status.running ? `Running On http://127.0.0.1:${status.port}/mcp` : "Not Running (Check Sunbird's Log For The Native Bridge Error)"}
+        text: `${status.running ? `Running On ${status.url}` : `Not Running (Port ${status.requestedPort}; Check Sunbird's Log For The Native Bridge Error)`}
 API Keys: ${keys.length} (${keyringInUse() ? "System Keychain" : "Plugin Storage"})
 API Keys Are Shown Only Once, When Generated. They Cannot Be Copied Or Recovered Here.`
       }
@@ -1386,12 +1415,27 @@ Verifier ${record.verifier.slice(0, 16)}\u2026`
         void openKeysPage();
       }
     },
+    port: {
+      type: "number",
+      min: 0,
+      max: 65535,
+      default: 8787,
+      title: "Bridge Port",
+      description: "The Loopback Port For /mcp and /health. Use 0 For An Ephemeral Port; Clients Must Then Be Pointed At The Reported URL After Every Restart.",
+      onChange: (value) => {
+        const port = setBridgePort(Number(value));
+        phoenix.log.info(
+          port === 0 ? "sunbird-mcp: bridge port set to 0 (ephemeral); restarting the native bridge" : `sunbird-mcp: bridge port set to ${port}; restarting the native bridge`
+        );
+        void restartBridge().then(() => refreshKeysPage());
+      }
+    },
     restart_bridge: {
       type: "button",
       title: "Restart Bridge",
-      description: "Restart The Loopback MCP Server On Port 8787.",
+      description: "Restart The Loopback MCP Server On The Configured Port.",
       onPress: () => {
-        void restartBridge();
+        void restartBridge().then(() => refreshKeysPage());
       }
     }
   });
@@ -1403,6 +1447,7 @@ Verifier ${record.verifier.slice(0, 16)}\u2026`
   setOnKeysChanged(() => updateBridgeKeys());
   void (async () => {
     try {
+      setBridgePort(Number(settings.port ?? 8787));
       await loadKeys();
       await startBridge();
     } catch (err) {

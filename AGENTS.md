@@ -47,9 +47,9 @@ A Rust workspace (`bridge`) plus a TypeScript plugin:
 - `plugin/src/ops.ts`: executes `call` (dot-path into `phoenix`, byte-marker decoding,
   FetchResponse handling, value encoding) and `eval`.
 - `plugin/src/bytes.ts`: base64/hex/UTF-8 helpers, `decodeByteMarkers`, `encodeValue`, `jsonSafe`.
-- `plugin/src/settings.ts`: settings rows (Generate API Key, Show API Keys, Restart Bridge),
-  the stacked floating-panel workflows (the one-time naming panel and the API Keys panel with
-  rename/revoke controls), and `openPage` fallback on mobile.
+- `plugin/src/settings.ts`: settings rows (Generate API Key, Show API Keys, Bridge Port,
+  Restart Bridge), the stacked floating-panel workflows (the one-time naming panel and the API
+  Keys panel with rename/revoke controls), and `openPage` fallback on mobile.
 - `plugin/src/phoenix.d.ts`: references `reference/phoenix.d.ts` (Sunbird v0.8.9 types).
 - `plugin/test/fake.mjs` and `plugin/test/plugin.test.mjs`: the bundle run as
   `Function("phoenix", source)` against a fake `phoenix` (including a fake native bridge).

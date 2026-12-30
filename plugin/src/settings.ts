@@ -2,7 +2,7 @@
 // revocation happen inside stacked floating panels (or openPage where floating panels are absent),
 // so closing a workflow returns to the previous modal. A raw key is shown exactly once, when it is
 // generated; only its SHA-256 verifier is stored afterwards.
-import { bridgeStatus, restartBridge } from "./bridge";
+import { bridgeStatus, restartBridge, setBridgePort } from "./bridge";
 import {
   errorText,
   generateKey,
@@ -206,8 +206,8 @@ function keysOptions(): ModalOptions {
       title: "Bridge Status",
       text: `${
         status.running
-          ? `Running On http://127.0.0.1:${status.port}/mcp`
-          : "Not Running (Check Sunbird's Log For The Native Bridge Error)"
+          ? `Running On ${status.url}`
+          : `Not Running (Port ${status.requestedPort}; Check Sunbird's Log For The Native Bridge Error)`
       }\nAPI Keys: ${keys.length} (${keyringInUse() ? "System Keychain" : "Plugin Storage"})\nAPI Keys Are Shown Only Once, When Generated. They Cannot Be Copied Or Recovered Here.`,
     },
   ];
@@ -319,12 +319,30 @@ export const settings = phoenix.settings.define({
       void openKeysPage();
     },
   },
+  port: {
+    type: "number",
+    min: 0,
+    max: 65535,
+    default: 8787,
+    title: "Bridge Port",
+    description:
+      "The Loopback Port For /mcp and /health. Use 0 For An Ephemeral Port; Clients Must Then Be Pointed At The Reported URL After Every Restart.",
+    onChange: (value: number) => {
+      const port = setBridgePort(Number(value));
+      phoenix.log.info(
+        port === 0
+          ? "sunbird-mcp: bridge port set to 0 (ephemeral); restarting the native bridge"
+          : `sunbird-mcp: bridge port set to ${port}; restarting the native bridge`,
+      );
+      void restartBridge().then(() => refreshKeysPage());
+    },
+  },
   restart_bridge: {
     type: "button",
     title: "Restart Bridge",
-    description: "Restart The Loopback MCP Server On Port 8787.",
+    description: "Restart The Loopback MCP Server On The Configured Port.",
     onPress: () => {
-      void restartBridge();
+      void restartBridge().then(() => refreshKeysPage());
     },
   },
 });

@@ -39,13 +39,23 @@ test("the artifact is one file with the manifest banner and the baked native ide
 
 test("the settings are key generation, listing, renaming and bridge restart, with no switches or password policy", async () => {
   const b = await loaded();
-  assert.deepEqual(Object.keys(b.schema), ["generate_key", "show_keys", "restart_bridge"]);
+  assert.deepEqual(Object.keys(b.schema), [
+    "generate_key",
+    "show_keys",
+    "port",
+    "restart_bridge",
+  ]);
   for (const key of ["generate_key", "show_keys", "restart_bridge"]) {
     assert.equal(b.schema[key].type, "button");
     assert.equal(typeof b.schema[key].onPress, "function");
   }
   assert.equal(b.schema.generate_key.title, "Generate API Key");
   assert.equal(b.schema.show_keys.title, "Show API Keys");
+  assert.equal(b.schema.port.type, "number");
+  assert.equal(b.schema.port.default, 8787);
+  assert.equal(b.schema.port.min, 0);
+  assert.equal(b.schema.port.max, 65535);
+  assert.equal(b.schema.port.title, "Bridge Port");
   assert.equal(b.schema.restart_bridge.title, "Restart Bridge");
   assert.equal(Object.values(b.schema).filter((setting) => setting.type === "switch").length, 0);
   assert.equal(b.schema.key_name, undefined);
@@ -55,6 +65,41 @@ test("the settings are key generation, listing, renaming and bridge restart, wit
   assert.equal(b.schema.password, undefined);
   assert.equal(b.schema.secret, undefined);
   assert.equal(b.schema.unlock, undefined);
+  b.unload();
+});
+
+test("the port setting restarts the bridge on a fixed port or an ephemeral one", async () => {
+  const b = await loaded();
+  assert.equal(b.startConfig.port, 8787);
+
+  b.schema.port.onChange(9123);
+  await waitFor(() => b.startConfig.port === 9123);
+  assert.match(b.logs.info.join("\n"), /bridge port set to 9123; restarting the native bridge/);
+
+  b.schema.show_keys.onPress();
+  await waitFor(() =>
+    b.pages.some((page) => JSON.stringify(page).includes("Running On http://127.0.0.1:9123/mcp")),
+  );
+
+  b.schema.port.onChange(0);
+  await waitFor(() => b.startConfig.port === 0);
+  const first = b.boundPort;
+  assert.ok(first > 0);
+  assert.match(
+    b.logs.warn.join("\n"),
+    new RegExp(`ephemeral bridge port ${first}; MCP clients must be pointed at http://127\\.0\\.0\\.1:${first}/mcp after every restart`),
+  );
+  await waitFor(() =>
+    JSON.stringify(b.pages.at(-1)).includes(`Running On http://127.0.0.1:${first}/mcp`),
+  );
+
+  // Restarting on port 0 gives a new ephemeral port, so clients must be reconfigured.
+  b.schema.restart_bridge.onPress();
+  await waitFor(() => b.boundPort !== first && b.startConfig.port === 0);
+  assert.notEqual(b.boundPort, first);
+  await waitFor(() =>
+    JSON.stringify(b.pages.at(-1)).includes(`Running On http://127.0.0.1:${b.boundPort}/mcp`),
+  );
   b.unload();
 });
 

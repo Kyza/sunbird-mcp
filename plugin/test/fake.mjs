@@ -152,11 +152,16 @@ export function makeBridge(options = {}) {
         case "sunbird_mcp_start": {
           const config = parse(arg);
           b.startConfig = config;
+          if (config.port === 0) {
+            b.ephemeralPort = (b.ephemeralPort ?? 40000) + 1;
+          }
+          const bound = config.port === 0 ? b.ephemeralPort : (config.port ?? 8787);
+          b.boundPort = bound;
           b.running = true;
           return JSON.stringify({
             ok: true,
-            port: config.port ?? 8787,
-            url: `http://127.0.0.1:${config.port ?? 8787}/mcp`,
+            port: bound,
+            url: `http://127.0.0.1:${bound}/mcp`,
             keys: (config.keys ?? []).length,
           });
         }
@@ -172,7 +177,7 @@ export function makeBridge(options = {}) {
           return JSON.stringify({
             ok: true,
             running: b.running,
-            port: 8787,
+            port: b.boundPort ?? 8787,
             keys: (b.keysUpdates.at(-1) ?? b.startConfig?.keys ?? []).length,
           });
         case "sunbird_mcp_next":
