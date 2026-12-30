@@ -7,6 +7,7 @@ use serde_json::{json, Value};
 use sunbird_mcp::{
     auth::{self, KeyVerifier},
     chain::OpResult,
+    native::{self, SunbirdApi},
     server::{self, AppState},
 };
 
@@ -261,6 +262,102 @@ async fn tools_list_the_namespaces_and_a_call_relays_through_the_chain() {
         answer,
         json!({"status": 200, "ok": true, "body": {"id": "7"}})
     );
+}
+
+static CAPTURED_LOGS: std::sync::Mutex<Vec<(u32, String)>> = std::sync::Mutex::new(Vec::new());
+
+unsafe extern "C" fn capture_log(_context: usize, level: u32, text: *const u8, len: usize) {
+    let line = if text.is_null() || len == 0 {
+        String::new()
+    } else {
+        String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(text, len) }).into_owned()
+    };
+    CAPTURED_LOGS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .push((level, line));
+}
+
+#[tokio::test]
+async fn every_mcp_request_and_tool_call_is_logged_to_sunbird() {
+    CAPTURED_LOGS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clear();
+    let api = SunbirdApi {
+        version: 1,
+        context: 7,
+        log: capture_log,
+    };
+    assert_eq!(
+        native::sunbird_native_init(&api as *const SunbirdApi as *const std::ffi::c_void),
+        0
+    );
+
+    let (base, state) = start().await;
+    let client = reqwest::Client::new();
+
+    // An unauthenticated HTTP request is logged as a 401.
+    let _ = client.get(format!("{base}/health")).send().await.unwrap();
+
+    let (session, version) = mcp_session(&client, &base).await;
+    assert_eq!(
+        list_names(&client, &base, &session, &version).await.len(),
+        19
+    );
+
+    let chain = state.chain.clone();
+    let plugin = tokio::spawn(async move {
+        loop {
+            if let Some(op) = chain.poll().await {
+                chain
+                    .complete(OpResult {
+                        id: op.id,
+                        ok: true,
+                        value: Some(json!({"status": 200, "ok": true, "body": {"id": "7"}})),
+                        error: None,
+                    })
+                    .await;
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    });
+    let called = call(
+        &client,
+        &base,
+        &session,
+        &version,
+        "discord",
+        json!({"method": "get", "path": "/users/@me"}),
+    )
+    .await;
+    plugin.await.unwrap();
+    assert_eq!(called["result"]["isError"], false, "{called}");
+
+    let lines: Vec<String> = CAPTURED_LOGS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .iter()
+        .map(|(_, line)| line.clone())
+        .collect();
+    let joined = lines.join("\n");
+    assert!(
+        joined.contains("mcp http GET /health -> 401 unauthorized"),
+        "{joined}"
+    );
+    assert!(joined.contains("mcp http POST /mcp -> 200"), "{joined}");
+    assert!(joined.contains("mcp tools/list -> 19 tools"), "{joined}");
+    assert!(
+        joined.contains(r#"mcp tools/call discord arguments={"method":"get","path":"/users/@me"}"#),
+        "{joined}"
+    );
+    assert!(
+        joined.contains(r#"mcp tools/call discord -> ok"#)
+            && joined.contains(r#""body":{"id":"7"}"#),
+        "{joined}"
+    );
+    native::sunbird_native_unload();
 }
 
 #[tokio::test]

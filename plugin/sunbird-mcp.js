@@ -60,11 +60,6 @@
       throw new RangeError('"output" expected length >= ' + min);
     }
   }
-  function clean(...arrays) {
-    for (let i = 0; i < arrays.length; i++) {
-      arrays[i].fill(0);
-    }
-  }
   function createView(arr) {
     return new DataView(arr.buffer, arr.byteOffset, arr.byteLength);
   }
@@ -87,16 +82,6 @@
       }
     }
     return hex + batch.join("");
-  }
-  function utf8ToBytes(str) {
-    if (typeof str !== "string")
-      throw new TypeError("string expected");
-    const encoded = new TextEncoder().encode(str);
-    try {
-      return new Uint8Array(encoded);
-    } finally {
-      clean(encoded);
-    }
   }
   function _wrapShortHash(stateful, maxLen, direct, onlyDefaultOpts = false) {
     const U8_PROTOTYPE = Uint8Array.prototype;
@@ -438,6 +423,113 @@
     SHA256_IV
   );
 
+  // src/bytes.ts
+  var ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  var LOOKUP = {};
+  for (let i = 0; i < ALPHABET.length; i++) LOOKUP[ALPHABET[i]] = i;
+  function base64Encode(bytes) {
+    let out = "";
+    for (let i = 0; i < bytes.length; i += 3) {
+      const a = bytes[i];
+      const hasB = i + 1 < bytes.length;
+      const hasC = i + 2 < bytes.length;
+      const b = hasB ? bytes[i + 1] : 0;
+      const c = hasC ? bytes[i + 2] : 0;
+      out += ALPHABET[a >> 2];
+      out += ALPHABET[(a & 3) << 4 | b >> 4];
+      out += hasB ? ALPHABET[(b & 15) << 2 | c >> 6] : "=";
+      out += hasC ? ALPHABET[c & 63] : "=";
+    }
+    return out;
+  }
+  function base64Decode(text) {
+    const clean2 = text.replace(/\s+/g, "");
+    if (clean2.length % 4 !== 0) throw new Error("invalid base64: length is not a multiple of 4");
+    if (clean2.length === 0) return new Uint8Array(0);
+    let padding = 0;
+    if (clean2.endsWith("==")) padding = 2;
+    else if (clean2.endsWith("=")) padding = 1;
+    const dataLength = clean2.length - padding;
+    for (let i = 0; i < dataLength; i++) {
+      if (LOOKUP[clean2[i]] === void 0) throw new Error("invalid base64 character");
+    }
+    for (let i = dataLength; i < clean2.length; i++) {
+      if (clean2[i] !== "=") throw new Error("invalid base64 padding");
+    }
+    const out = new Uint8Array(clean2.length / 4 * 3 - padding);
+    let pos = 0;
+    for (let i = 0; i < clean2.length; i += 4) {
+      const chars = [clean2[i], clean2[i + 1], clean2[i + 2], clean2[i + 3]];
+      for (let j = 0; j < 4; j++) {
+        if (chars[j] === "=") chars[j] = "A";
+      }
+      const n = LOOKUP[chars[0]] << 18 | LOOKUP[chars[1]] << 12 | LOOKUP[chars[2]] << 6 | LOOKUP[chars[3]];
+      if (pos < out.length) out[pos++] = n >> 16 & 255;
+      if (pos < out.length) out[pos++] = n >> 8 & 255;
+      if (pos < out.length) out[pos++] = n & 255;
+    }
+    return out;
+  }
+  function utf8Encode(text) {
+    const out = [];
+    for (let i = 0; i < text.length; i++) {
+      let code = text.charCodeAt(i);
+      if (code >= 55296 && code <= 56319 && i + 1 < text.length) {
+        const low = text.charCodeAt(i + 1);
+        if (low >= 56320 && low <= 57343) {
+          code = 65536 + (code - 55296 << 10) + (low - 56320);
+          i++;
+        }
+      }
+      if (code >= 55296 && code <= 57343) code = 65533;
+      if (code < 128) out.push(code);
+      else if (code < 2048) out.push(192 | code >> 6, 128 | code & 63);
+      else if (code < 65536) {
+        out.push(224 | code >> 12, 128 | code >> 6 & 63, 128 | code & 63);
+      } else {
+        out.push(
+          240 | code >> 18,
+          128 | code >> 12 & 63,
+          128 | code >> 6 & 63,
+          128 | code & 63
+        );
+      }
+    }
+    return Uint8Array.from(out);
+  }
+  function decodeByteMarkers(value) {
+    if (value instanceof Uint8Array) return value;
+    if (Array.isArray(value)) return value.map(decodeByteMarkers);
+    if (value !== null && typeof value === "object") {
+      const record = value;
+      const keys = Object.keys(record);
+      if (keys.length === 1 && keys[0] === "$bytes_base64") {
+        if (typeof record.$bytes_base64 !== "string") {
+          throw new Error("$bytes_base64 must be a base64 string");
+        }
+        return base64Decode(record.$bytes_base64);
+      }
+      const out = {};
+      for (const key of keys) out[key] = decodeByteMarkers(record[key]);
+      return out;
+    }
+    return value;
+  }
+  function encodeValue(value) {
+    if (value === void 0) return null;
+    if (typeof value === "function") return true;
+    if (value instanceof Uint8Array) return { $bytes_base64: base64Encode(value) };
+    if (Array.isArray(value)) return value.map(encodeValue);
+    if (value !== null && typeof value === "object") {
+      const record = value;
+      const out = {};
+      for (const key of Object.keys(record)) out[key] = encodeValue(record[key]);
+      return out;
+    }
+    if (typeof value === "number" && !Number.isFinite(value)) return null;
+    return value;
+  }
+
   // src/keys.ts
   var RESERVED_PREFIX = "sunbird-mcp-";
   var INDEX_KEY = `${RESERVED_PREFIX}keys-index`;
@@ -471,7 +563,7 @@
     return keyring;
   }
   function verifierFor(key) {
-    return bytesToHex(sha256(utf8ToBytes(key)));
+    return bytesToHex(sha256(utf8Encode(key)));
   }
   function verifiers() {
     return records.map((record) => ({ name: record.name, verifier: verifierFor(record.key) }));
@@ -493,7 +585,7 @@
     return bytesToHex(bytes);
   }
   function isRawKey(value) {
-    return typeof value === "string" && value.length > 0 && !value.includes("\0") && utf8ToBytes(value).length <= MAX_SECRET_BYTES;
+    return typeof value === "string" && value.length > 0 && !value.includes("\0") && utf8Encode(value).length <= MAX_SECRET_BYTES;
   }
   function secretName(slug) {
     const name = `${KEY_PREFIX}${slug}`;
@@ -719,86 +811,6 @@
     });
   }
 
-  // src/bytes.ts
-  var ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-  var LOOKUP = {};
-  for (let i = 0; i < ALPHABET.length; i++) LOOKUP[ALPHABET[i]] = i;
-  function base64Encode(bytes) {
-    let out = "";
-    for (let i = 0; i < bytes.length; i += 3) {
-      const a = bytes[i];
-      const hasB = i + 1 < bytes.length;
-      const hasC = i + 2 < bytes.length;
-      const b = hasB ? bytes[i + 1] : 0;
-      const c = hasC ? bytes[i + 2] : 0;
-      out += ALPHABET[a >> 2];
-      out += ALPHABET[(a & 3) << 4 | b >> 4];
-      out += hasB ? ALPHABET[(b & 15) << 2 | c >> 6] : "=";
-      out += hasC ? ALPHABET[c & 63] : "=";
-    }
-    return out;
-  }
-  function base64Decode(text) {
-    const clean2 = text.replace(/\s+/g, "");
-    if (clean2.length % 4 !== 0) throw new Error("invalid base64: length is not a multiple of 4");
-    if (clean2.length === 0) return new Uint8Array(0);
-    let padding = 0;
-    if (clean2.endsWith("==")) padding = 2;
-    else if (clean2.endsWith("=")) padding = 1;
-    const dataLength = clean2.length - padding;
-    for (let i = 0; i < dataLength; i++) {
-      if (LOOKUP[clean2[i]] === void 0) throw new Error("invalid base64 character");
-    }
-    for (let i = dataLength; i < clean2.length; i++) {
-      if (clean2[i] !== "=") throw new Error("invalid base64 padding");
-    }
-    const out = new Uint8Array(clean2.length / 4 * 3 - padding);
-    let pos = 0;
-    for (let i = 0; i < clean2.length; i += 4) {
-      const chars = [clean2[i], clean2[i + 1], clean2[i + 2], clean2[i + 3]];
-      for (let j = 0; j < 4; j++) {
-        if (chars[j] === "=") chars[j] = "A";
-      }
-      const n = LOOKUP[chars[0]] << 18 | LOOKUP[chars[1]] << 12 | LOOKUP[chars[2]] << 6 | LOOKUP[chars[3]];
-      if (pos < out.length) out[pos++] = n >> 16 & 255;
-      if (pos < out.length) out[pos++] = n >> 8 & 255;
-      if (pos < out.length) out[pos++] = n & 255;
-    }
-    return out;
-  }
-  function decodeByteMarkers(value) {
-    if (value instanceof Uint8Array) return value;
-    if (Array.isArray(value)) return value.map(decodeByteMarkers);
-    if (value !== null && typeof value === "object") {
-      const record = value;
-      const keys = Object.keys(record);
-      if (keys.length === 1 && keys[0] === "$bytes_base64") {
-        if (typeof record.$bytes_base64 !== "string") {
-          throw new Error("$bytes_base64 must be a base64 string");
-        }
-        return base64Decode(record.$bytes_base64);
-      }
-      const out = {};
-      for (const key of keys) out[key] = decodeByteMarkers(record[key]);
-      return out;
-    }
-    return value;
-  }
-  function encodeValue(value) {
-    if (value === void 0) return null;
-    if (typeof value === "function") return true;
-    if (value instanceof Uint8Array) return { $bytes_base64: base64Encode(value) };
-    if (Array.isArray(value)) return value.map(encodeValue);
-    if (value !== null && typeof value === "object") {
-      const record = value;
-      const out = {};
-      for (const key of Object.keys(record)) out[key] = encodeValue(record[key]);
-      return out;
-    }
-    if (typeof value === "number" && !Number.isFinite(value)) return null;
-    return value;
-  }
-
   // src/ops.ts
   var evaluate = new Function("phoenix", "code", "return eval(code)");
   function bodyOf(res) {
@@ -898,7 +910,7 @@
     if (libraryId === null) throw new Error("the native bridge is not loaded");
     const native = phoenix.native;
     if (!native) throw new Error("phoenix.native is unavailable");
-    const raw = native.call(libraryId, name, arg);
+    const raw = arg === void 0 ? native.call(libraryId, name) : native.call(libraryId, name, arg);
     if (typeof raw !== "string" || raw.length === 0) return null;
     return JSON.parse(raw);
   }
@@ -979,7 +991,7 @@
     try {
       libraryId = await phoenix.native.load(
         "https://github.com/sunbird-mcp/sunbird-mcp/releases/latest/download/libsunbird_mcp.so",
-        "de4736bfb46d5c5afde24e8c905200225d6bb6c40d723a3b4a3ca918d53d2615"
+        "745ee77b8edb6f7ee1d533ae3e5b6e2df147f48cdb775940abb910fcd5bb11f4"
       );
       if (stopped) {
         try {

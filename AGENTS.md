@@ -147,9 +147,12 @@ Write code for the engineer who has to change it next.
 - The Op loop is the only way in: poll `sunbird_mcp_next`, execute, post
   `sunbird_mcp_result`. Use `phoenix.sleep(20)` between empty polls; there are
   no JS timers.
-- The log is bounded: one line per direction with the Tool, Op name and
-  `phoenix` path; answers as byte counts. Never log an API key, a message body,
-  full arguments, or a whole Discord object.
+- Logs are comprehensive for MCP calls: the bridge logs every HTTP request to
+  `/mcp` and `/health`, every `tools/list`, and every `tools/call` with its full
+  arguments and full result or error, through Sunbird's native `Api.log`
+  callback so they show in DevTools as `sunbird-mcp`. Tool args/results are
+  logged in full by design; never log the `Authorization` header or raw API
+  keys. The plugin also logs each Op it receives and its outcome.
 - Bytes cross JSON as `{"$bytes_base64": "..."}`; decode markers before calling
   `phoenix`, and encode `Uint8Array` results back the same way. Functions
   (Removers/handles) become `true`; `undefined` becomes `null`.
@@ -172,9 +175,11 @@ implementations and their tests in the same commit.
 - `eval` runs arbitrary JS with the plugin's permissions; its description says
   exactly what it is. It is the escape hatch for callbacks/hooks/UI chrome.
 - API keys never enter a log line, an Op's log line, or the native ABI (only
-  their SHA-256 verifiers cross into native).
+  their SHA-256 verifiers cross into native). The `Authorization` header and
+  its token are never logged.
 - Unauthorized callers get `401` before `tools/list` or any Tool runs.
-- Never log a message body, a token or a whole Discord object.
+- Tool arguments and results are logged in full to Sunbird's DevTools log ring
+  on purpose; do not log tokens, API keys or the Authorization header.
 - The bridge holds no Discord credential of its own; it only reaches Discord
   through the plugin's session.
 

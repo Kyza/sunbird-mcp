@@ -182,9 +182,24 @@ Pressing **Edit** on a setting segfaults Sunbird on this Linux build, so use the
 | Plugin log: `native bridge listening on …` | the HTTP server is up and waiting for MCP clients |
 | `no Sunbird plugin answered within Ns` | the JS Op loop is not running (plugin unloaded, crashed or still loading) |
 
-The plugin writes bounded lines to Sunbird's log: the Op name and phoenix path, never API-key
-values, message bodies, or full arguments. The bridge logs nothing to the plugin log; errors are
-returned to the MCP caller as Tool errors.
+## Logs
+
+Every MCP call is logged to Sunbird's own plugin log, visible in Sunbird DevTools (the debug shell's
+`GET /logs` at `127.0.0.1:4242`, and the DevTools dashboard):
+
+- every HTTP request to `/mcp` and `/health`: `mcp http <METHOD> <path> -> <status> (<ms> ms)`, with
+  refused requests logged as warnings (`mcp http POST /mcp -> 401 unauthorized`);
+- every `tools/list`: `mcp tools/list -> 19 tools`;
+- every `tools/call`: `mcp tools/call <tool> arguments=<full JSON>` followed by either
+  `mcp tools/call <tool> -> ok (<ms> ms): <full result JSON>` or
+  `mcp tools/call <tool> -> error (<ms> ms): <error>`;
+- plugin-side lines: `sunbird-mcp: op <tool> <op> <path>`, `ok <tool> <n> B`,
+  `err <tool>: <short reason>`, and bridge start/stop/API-key update messages.
+
+The bridge is a native library, so it writes through Sunbird's native `Api.log` callback (levels
+`0` error, `1` warn, `2` info, `3` debug) as the `sunbird-mcp` plugin. The `Authorization` header and
+raw API keys are never logged. Tool arguments and results are logged in full, so DevTools logs do
+contain message bodies and any secret passed as a Tool argument.
 
 ## Development
 

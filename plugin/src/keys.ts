@@ -4,7 +4,8 @@
 // receives their SHA-256 verifiers. When the system keychain is available the values live there
 // through phoenix.secrets; otherwise they fall back to phoenix.storage.
 import { sha256 } from "@noble/hashes/sha2.js";
-import { bytesToHex, utf8ToBytes } from "@noble/hashes/utils.js";
+import { bytesToHex } from "@noble/hashes/utils.js";
+import { utf8Encode } from "./bytes";
 
 /** Index entry kept in phoenix.storage; it holds names and slugs, never key material. */
 export interface StoredKey {
@@ -64,7 +65,7 @@ export function keyringInUse(): boolean {
 
 /** SHA-256 verifier (lowercase hex) the native bridge compares incoming tokens against. */
 export function verifierFor(key: string): string {
-  return bytesToHex(sha256(utf8ToBytes(key)));
+  return bytesToHex(sha256(utf8Encode(key)));
 }
 
 export function verifiers(): KeyVerifier[] {
@@ -95,7 +96,7 @@ function isRawKey(value: unknown): value is string {
     typeof value === "string" &&
     value.length > 0 &&
     !value.includes("\0") &&
-    utf8ToBytes(value).length <= MAX_SECRET_BYTES
+    utf8Encode(value).length <= MAX_SECRET_BYTES
   );
 }
 

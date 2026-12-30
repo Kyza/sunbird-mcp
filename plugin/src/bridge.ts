@@ -21,7 +21,8 @@ function callNative(name: string, arg?: string): NativeReply | null {
   if (libraryId === null) throw new Error("the native bridge is not loaded");
   const native = phoenix.native;
   if (!native) throw new Error("phoenix.native is unavailable");
-  const raw = native.call(libraryId, name, arg);
+  // Sunbird's `Opt<String>` rejects an explicit `undefined`; omit the argument when absent.
+  const raw = arg === undefined ? native.call(libraryId, name) : native.call(libraryId, name, arg);
   if (typeof raw !== "string" || raw.length === 0) return null;
   return JSON.parse(raw) as NativeReply;
 }

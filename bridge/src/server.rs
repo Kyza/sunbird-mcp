@@ -7,6 +7,7 @@
 use std::{
     io,
     sync::{Arc, PoisonError, RwLock},
+    time::Instant,
 };
 
 use axum::{
@@ -32,7 +33,7 @@ use rmcp::{
 use crate::{
     auth::{self, KeyVerifier},
     chain::Chain,
-    tools,
+    native, tools,
 };
 
 /// State shared by the MCP service, the auth middleware and the native exports.
@@ -109,7 +110,11 @@ fn authorized(state: &AppState, headers: &HeaderMap) -> bool {
 }
 
 async fn require_key(State(state): State<Arc<AppState>>, request: Request, next: Next) -> Response {
+    let method = request.method().clone();
+    let path = request.uri().path().to_string();
+    let started = Instant::now();
     if !authorized(&state, request.headers()) {
+        native::log_warn(&format!("mcp http {method} {path} -> 401 unauthorized"));
         return (
             StatusCode::UNAUTHORIZED,
             [(header::WWW_AUTHENTICATE, "Bearer")],
@@ -117,7 +122,13 @@ async fn require_key(State(state): State<Arc<AppState>>, request: Request, next:
         )
             .into_response();
     }
-    next.run(request).await
+    let response = next.run(request).await;
+    native::log_info(&format!(
+        "mcp http {method} {path} -> {} ({} ms)",
+        response.status().as_u16(),
+        started.elapsed().as_millis()
+    ));
+    response
 }
 
 async fn health(State(state): State<Arc<AppState>>) -> Response {
@@ -149,6 +160,7 @@ impl ServerHandler for Handler {
         _request: Option<PaginatedRequestParams>,
         _context: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, ErrorData> {
+        native::log_info(&format!("mcp tools/list -> {} tools", tools::count()));
         Ok(ListToolsResult::with_all_items(tools::all()))
     }
 
@@ -158,16 +170,34 @@ impl ServerHandler for Handler {
         _context: RequestContext<RoleServer>,
     ) -> Result<rmcp::model::CallToolResponse, ErrorData> {
         let tool = request.name.as_ref();
+        let args = request.arguments.unwrap_or_default();
+        native::log_info(&format!(
+            "mcp tools/call {tool} arguments={}",
+            serde_json::Value::Object(args.clone())
+        ));
         if !tools::exists(tool) {
+            native::log_warn(&format!("mcp tools/call {tool} -> unknown tool"));
             return Err(ErrorData::invalid_params(
                 format!("unknown tool: {tool}"),
                 None,
             ));
         }
-        let args = request.arguments.unwrap_or_default();
+        let started = Instant::now();
         match run_tool(&self.chain, tool, args).await {
-            Ok(text) => Ok(CallToolResult::success(vec![ContentBlock::text(text)]).into()),
-            Err(text) => Ok(CallToolResult::error(vec![ContentBlock::text(text)]).into()),
+            Ok(text) => {
+                native::log_info(&format!(
+                    "mcp tools/call {tool} -> ok ({} ms): {text}",
+                    started.elapsed().as_millis()
+                ));
+                Ok(CallToolResult::success(vec![ContentBlock::text(text)]).into())
+            }
+            Err(text) => {
+                native::log_warn(&format!(
+                    "mcp tools/call {tool} -> error ({} ms): {text}",
+                    started.elapsed().as_millis()
+                ));
+                Ok(CallToolResult::error(vec![ContentBlock::text(text)]).into())
+            }
         }
     }
 }

@@ -30,6 +30,55 @@ pub const DEFAULT_PORT: u16 = 8787;
 /// Sunbird's `Reply` callback for `phoenix.native.call` exports.
 pub type Reply = unsafe extern "C" fn(slot: *mut c_void, bytes: *const u8, len: usize);
 
+/// Sunbird's log levels for the `log` callback in its native `Api` struct.
+pub const LOG_ERROR: u32 = 0;
+pub const LOG_WARN: u32 = 1;
+pub const LOG_INFO: u32 = 2;
+pub const LOG_DEBUG: u32 = 3;
+
+/// The callback Sunbird passes in the native `Api` struct: logs as the plugin.
+pub type NativeLogFn =
+    unsafe extern "C" fn(context: usize, level: u32, text: *const u8, len: usize);
+
+/// The leading fields of Sunbird's `Api` (`crates/runtime/src/native.rs`).
+/// The full struct is longer; these three fields are all the bridge reads.
+#[repr(C)]
+pub struct SunbirdApi {
+    pub version: u32,
+    pub context: usize,
+    pub log: NativeLogFn,
+}
+
+type Logger = (usize, NativeLogFn);
+
+static LOGGER: Mutex<Option<Logger>> = Mutex::new(None);
+
+/// Writes one line into Sunbird's own plugin log (the DevTools console ring), as `sunbird-mcp`.
+pub fn log(level: u32, text: &str) {
+    let logger = *LOGGER.lock().unwrap_or_else(PoisonError::into_inner);
+    let Some((context, log_fn)) = logger else {
+        return;
+    };
+    let bytes = text.as_bytes();
+    // SAFETY: the callback and context came from Sunbird's Api during sunbird_native_init.
+    let result = catch_unwind(AssertUnwindSafe(|| unsafe {
+        log_fn(context, level, bytes.as_ptr(), bytes.len());
+    }));
+    let _ = result;
+}
+
+pub fn log_info(text: &str) {
+    log(LOG_INFO, text);
+}
+
+pub fn log_warn(text: &str) {
+    log(LOG_WARN, text);
+}
+
+pub fn log_error(text: &str) {
+    log(LOG_ERROR, text);
+}
+
 struct ServerHandle {
     runtime: Runtime,
     shutdown: Option<tokio::sync::oneshot::Sender<()>>,
@@ -86,7 +135,10 @@ fn start(config: StartConfig) -> Value {
     let port = config.port.unwrap_or(DEFAULT_PORT);
     let keys = match auth::normalize(config.keys) {
         Ok(keys) => keys,
-        Err(error) => return failure(error),
+        Err(error) => {
+            log_error(&format!("mcp bridge start refused: {error}"));
+            return failure(error);
+        }
     };
 
     let _lifecycle = lifecycle();
@@ -100,29 +152,41 @@ fn start(config: StartConfig) -> Value {
     {
         Ok(runtime) => runtime,
         Err(error) => {
+            log_error(&format!(
+                "could not start the native bridge runtime: {error}"
+            ));
             return failure(format!(
                 "could not start the native bridge runtime: {error}"
-            ))
+            ));
         }
     };
 
     let listener = match runtime.block_on(tokio::net::TcpListener::bind(("127.0.0.1", port))) {
         Ok(listener) => listener,
-        Err(error) => return failure(format!("could not bind 127.0.0.1:{port}: {error}")),
+        Err(error) => {
+            log_error(&format!("could not bind 127.0.0.1:{port}: {error}"));
+            return failure(format!("could not bind 127.0.0.1:{port}: {error}"));
+        }
     };
     let local_port = match listener.local_addr() {
         Ok(address) => address.port(),
-        Err(error) => return failure(format!("could not read the bound address: {error}")),
+        Err(error) => {
+            log_error(&format!("could not read the bound address: {error}"));
+            return failure(format!("could not read the bound address: {error}"));
+        }
     };
     let state = Arc::new(AppState::new(local_port, keys));
     let app = crate::server::router(state.clone());
     let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel::<()>();
     runtime.spawn(async move {
-        let _ = axum::serve(listener, app)
+        let outcome = axum::serve(listener, app)
             .with_graceful_shutdown(async {
                 let _ = shutdown_rx.await;
             })
             .await;
+        if let Err(error) = outcome {
+            log_error(&format!("mcp bridge HTTP server stopped: {error}"));
+        }
     });
 
     let key_count = state.key_count();
@@ -131,6 +195,9 @@ fn start(config: StartConfig) -> Value {
         shutdown: Some(shutdown_tx),
         state,
     });
+    log_info(&format!(
+        "mcp bridge listening on http://127.0.0.1:{local_port}/mcp with {key_count} key(s)"
+    ));
     json!({
         "ok": true,
         "port": local_port,
@@ -142,10 +209,14 @@ fn start(config: StartConfig) -> Value {
 fn set_keys(config: KeysConfig) -> Value {
     let keys = match auth::normalize(config.keys) {
         Ok(keys) => keys,
-        Err(error) => return failure(error),
+        Err(error) => {
+            log_warn(&format!("mcp bridge key update refused: {error}"));
+            return failure(error);
+        }
     };
     let guard = lock();
     let Some(handle) = guard.as_ref() else {
+        log_warn("mcp bridge key update refused: the native bridge is not started");
         return failure("the native bridge is not started");
     };
     *handle
@@ -153,7 +224,12 @@ fn set_keys(config: KeysConfig) -> Value {
         .keys
         .write()
         .unwrap_or_else(PoisonError::into_inner) = keys;
-    json!({"ok": true, "count": handle.state.key_count()})
+    let count = handle.state.key_count();
+    drop(guard);
+    log_info(&format!(
+        "mcp bridge API key verifiers replaced: {count} key(s)"
+    ));
+    json!({"ok": true, "count": count})
 }
 
 fn status() -> Value {
@@ -220,14 +296,29 @@ fn ffi_reply(reply: Option<Reply>, slot: *mut c_void, work: impl FnOnce() -> Val
 
 /// Sunbird entry point when the library is loaded.
 #[no_mangle]
-pub extern "C" fn sunbird_native_init(_api: *const c_void) -> i32 {
-    catch_unwind(|| 0i32).unwrap_or(-1)
+pub extern "C" fn sunbird_native_init(api: *const c_void) -> i32 {
+    catch_unwind(|| {
+        if !api.is_null() {
+            // SAFETY: Sunbird passes a pointer to its live Api struct for the life of the process.
+            let api = unsafe { &*(api as *const SunbirdApi) };
+            if api.version == 1 {
+                *LOGGER.lock().unwrap_or_else(PoisonError::into_inner) =
+                    Some((api.context, api.log));
+            }
+        }
+        0i32
+    })
+    .unwrap_or(-1)
 }
 
 /// Sunbird entry point when the plugin unloads or reloads.
 #[no_mangle]
 pub extern "C" fn sunbird_native_unload() {
-    let _ = catch_unwind(stop);
+    let _ = catch_unwind(|| {
+        log_info("mcp bridge unloading");
+        stop();
+        *LOGGER.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    });
 }
 
 /// Starts the MCP server: `{port?: number, keys: [{name?, verifier}]}`.
@@ -336,6 +427,7 @@ pub unsafe extern "C" fn sunbird_mcp_stop(
     slot: *mut c_void,
 ) {
     ffi_reply(reply, slot, || {
+        log_info("mcp bridge stop requested");
         stop();
         json!({"ok": true})
     });
@@ -398,7 +490,59 @@ mod tests {
     fn reset() -> std::sync::MutexGuard<'static, ()> {
         let guard = TEST_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
         stop();
+        *LOGGER.lock().unwrap_or_else(PoisonError::into_inner) = None;
         guard
+    }
+
+    static CAPTURED_LOGS: Mutex<Vec<(u32, String)>> = Mutex::new(Vec::new());
+
+    unsafe extern "C" fn capture_log(_context: usize, level: u32, text: *const u8, len: usize) {
+        let line = if text.is_null() || len == 0 {
+            String::new()
+        } else {
+            String::from_utf8_lossy(unsafe { slice::from_raw_parts(text, len) }).into_owned()
+        };
+        CAPTURED_LOGS
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push((level, line));
+    }
+
+    #[test]
+    fn the_sunbird_api_log_callback_receives_bridge_log_lines() {
+        let _guard = reset();
+        CAPTURED_LOGS
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clear();
+        let api = SunbirdApi {
+            version: 1,
+            context: 41,
+            log: capture_log,
+        };
+        assert_eq!(
+            sunbird_native_init(&api as *const SunbirdApi as *const c_void),
+            0
+        );
+        log_info("hello info");
+        log_warn("hello warn");
+        log_error("hello error");
+        sunbird_native_unload();
+        log_info("after unload");
+
+        let lines = CAPTURED_LOGS
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        assert_eq!(
+            lines,
+            vec![
+                (LOG_INFO, "hello info".to_string()),
+                (LOG_WARN, "hello warn".to_string()),
+                (LOG_ERROR, "hello error".to_string()),
+                (LOG_INFO, "mcp bridge unloading".to_string()),
+            ]
+        );
     }
 
     #[test]

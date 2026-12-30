@@ -137,7 +137,11 @@ export function makeBridge(options = {}) {
       if (options.loadGate) await options.loadGate;
       return b.libraryId;
     },
-    call(id, name, arg) {
+    call(id, name, ...rest) {
+      if (rest.length > 0 && rest[0] === undefined) {
+        throw new Error("Error converting from js 'undefined' into type 'string'");
+      }
+      const arg = rest[0];
       b.calls.push({ id, name, arg });
       if (!name.startsWith("sunbird_mcp_")) {
         b.nativeToolCalls.push({ id, name, arg });

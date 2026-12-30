@@ -344,6 +344,24 @@ test("a missing phoenix.secrets object falls back to plugin storage with a warni
   b.unload();
 });
 
+test("key generation works without TextEncoder/TextDecoder, as in Sunbird's QuickJS", async () => {
+  const saved = { TextEncoder: globalThis.TextEncoder, TextDecoder: globalThis.TextDecoder };
+  globalThis.TextEncoder = undefined;
+  globalThis.TextDecoder = undefined;
+  try {
+    const b = await loaded();
+    b.schema.generate_key.onPress();
+    await waitFor(() => b.keysUpdates.length === 1);
+    const raw = b.secretsData["sunbird-mcp-key-key-1"];
+    assert.match(raw, /^sbmcp_[0-9a-f]{64}$/);
+    assert.deepEqual(b.keysUpdates.at(-1), [{ name: "key-1", verifier: sha256Hex(raw) }]);
+    b.unload();
+  } finally {
+    globalThis.TextEncoder = saved.TextEncoder;
+    globalThis.TextDecoder = saved.TextDecoder;
+  }
+});
+
 test("missing phoenix.randomBytes refuses to generate a weak key", async () => {
   const b = makeBridge();
   delete b.phoenix.randomBytes;

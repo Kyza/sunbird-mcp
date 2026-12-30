@@ -89,6 +89,25 @@ GET  /health → 200 {"ok":true,"port":<u16>,"keys":<usize>,"tools":19}
 
 Both endpoints are behind the Bearer check and bound to `127.0.0.1` only.
 
+### Logging
+
+Every MCP call is mirrored into Sunbird's plugin log (and therefore DevTools) through the native
+`Api.log` callback Sunbird passes to `sunbird_native_init`:
+
+- Every HTTP request to `/mcp` or `/health` logs `mcp http <METHOD> <path> -> <status> (<ms> ms)`;
+  a refused request logs `mcp http <METHOD> <path> -> 401 unauthorized` as a warning.
+- `tools/list` logs `mcp tools/list -> <n> tools`.
+- `tools/call` logs `mcp tools/call <tool> arguments=<full arguments JSON>` before execution, then
+  `mcp tools/call <tool> -> ok (<ms> ms): <full result JSON>` or
+  `mcp tools/call <tool> -> error (<ms> ms): <error>`.
+- Native bridge lifecycle logs `mcp bridge listening on http://127.0.0.1:<port>/mcp with <n> key(s)`,
+  `mcp bridge API key verifiers replaced: <n> key(s)`, `mcp bridge stop requested`, and
+  `mcp bridge unloading`.
+
+Levels use Sunbird's native encoding: `0` error, `1` warn, `2` info, `3` debug. The
+`Authorization` header and API keys are never logged. Tool arguments and results are logged in full
+by design.
+
 ### MCP Tools
 
 One Tool per Sunbird `phoenix` namespace (19 in total). Multi-method Tools take `method` (the exact
