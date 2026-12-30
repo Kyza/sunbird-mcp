@@ -39,14 +39,37 @@ Install the bundle in Discord → User Settings → **Sunbird** → custom plugi
 `plugin/sunbird-mcp.js`. Sunbird will ask for permission to run the plugin's native code; accept it.
 The manifest declares `hooks files native`.
 
-For local testing without hosting the `.so`, put it in Sunbird's native cache under its SHA-256 name;
-Sunbird then uses the saved copy instead of downloading it:
+For local testing without hosting the `.so`, use the helper, which builds both halves and puts the
+bridge in Sunbird's native cache under its SHA-256 name (it does not modify the running Sunbird
+instance or the live plugins directory):
+
+```bash
+./scripts/install-local.sh
+# or, with an isolated cache directory:
+SUNBIRD_NATIVE_CACHE=/tmp/sunbird-native ./scripts/install-local.sh
+```
+
+The equivalent manual step is:
 
 ```bash
 SHA=$(sha256sum target/release/libsunbird_mcp.so | cut -d' ' -f1)
 install -m 600 target/release/libsunbird_mcp.so \
   "$HOME/.local/share/discord-phoenix/sunbird/native/$SHA.so"
 ```
+
+How Sunbird v0.8.9 loads the bridge (verified against `libphoenix.so` and
+`~/.local/share/discord-phoenix/sunbird/`):
+
+- `phoenix.native.load(url, sha256)` requires an `https://` URL and a 64-hex-digit SHA-256. The
+  cache lives at `~/.local/share/discord-phoenix/sunbird/native/<sha256>.so` (mode 0600); when a
+  copy with that hash exists Sunbird uses it instead of downloading. `native.json` tracks the
+  cached/running library names.
+- The `native` permission is separate from `hooks`. Sunbird shows its "Allow Native Code" prompt
+  the first time a plugin asks to run native code; until the user accepts it `phoenix.native` is
+  missing. Sunbird requires the library to export `sunbird_native_init` and calls it on load.
+- On a reload Sunbird calls `sunbird_native_unload` (our `stop()`), keeps the library mapped and
+  calls `sunbird_native_init` again; loading the same library while it is live unloads it first.
+  The plugin starts a fresh server on the same port.
 
 Stop any old standalone `sunbird-mcp` process before loading the plugin: the native server binds
 `127.0.0.1:8787`.

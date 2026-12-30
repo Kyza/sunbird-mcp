@@ -118,6 +118,17 @@ export async function startBridge(): Promise<void> {
       __SUNBIRD_MCP_NATIVE_URL__,
       __SUNBIRD_MCP_NATIVE_SHA256__,
     );
+    // The plugin can be unloaded while Sunbird waits for the native consent
+    // prompt; do not start the server after that.
+    if (stopped) {
+      try {
+        callNative("sunbird_mcp_stop");
+      } catch {
+        // Sunbird's unload path stops the native bridge as well.
+      }
+      libraryId = null;
+      return;
+    }
     const reply = callNative(
       "sunbird_mcp_start",
       JSON.stringify({ port: BRIDGE_PORT, keys: verifiers() }),

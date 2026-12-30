@@ -24,23 +24,41 @@ def free_port():
     return port
 
 
-def invoke(lib, name, payload=""):
+def invoke_raw(lib, name, payload=b"", declared_length=None):
+    """Calls one native export and returns the single raw reply.
+
+    `payload=None` passes a null pointer; `declared_length` lets a test claim a
+    different length than the buffer actually has.
+    """
     fn = getattr(lib, name)
     fn.restype = None
     fn.argtypes = [ctypes.c_void_p, ctypes.c_size_t, REPLY, ctypes.c_void_p]
     chunks = []
+    replies = []
 
     @REPLY
     def reply(_slot, data, length):
-        chunks.append(ctypes.string_at(data, length))
+        replies.append(ctypes.string_at(data, length) if length else b"")
 
-    encoded = payload.encode("utf-8")
-    buf = (ctypes.c_ubyte * max(1, len(encoded)))()
-    if encoded:
-        ctypes.memmove(buf, encoded, len(encoded))
-    fn(ctypes.cast(buf, ctypes.c_void_p), len(encoded), reply, None)
-    text = b"".join(chunks).decode("utf-8")
-    return json.loads(text)
+    if payload is None:
+        ptr = None
+        length = 0 if declared_length is None else declared_length
+    else:
+        if isinstance(payload, str):
+            payload = payload.encode("utf-8")
+        length = len(payload) if declared_length is None else declared_length
+        buf = (ctypes.c_ubyte * max(1, len(payload)))()
+        if payload:
+            ctypes.memmove(buf, payload, len(payload))
+        ptr = ctypes.cast(buf, ctypes.c_void_p)
+    fn(ptr, length, reply, None)
+    assert len(replies) == 1, f"{name} must reply exactly once, got {len(replies)}"
+    chunks.append(replies[0])
+    return b"".join(chunks)
+
+
+def invoke(lib, name, payload=b""):
+    return json.loads(invoke_raw(lib, name, payload).decode("utf-8"))
 
 
 def http(method, url, headers=None, body=None, timeout=10):
@@ -49,9 +67,11 @@ def http(method, url, headers=None, body=None, timeout=10):
     )
     try:
         with urllib.request.urlopen(request, timeout=timeout) as response:
-            return response.status, dict(response.headers), response.read().decode("utf-8")
+            headers = {key.lower(): value for key, value in response.headers.items()}
+            return response.status, headers, response.read().decode("utf-8")
     except urllib.error.HTTPError as error:
-        return error.code, dict(error.headers), error.read().decode("utf-8")
+        headers = {key.lower(): value for key, value in error.headers.items()}
+        return error.code, headers, error.read().decode("utf-8")
 
 
 def json_of(text):
@@ -75,6 +95,20 @@ def json_of(text):
         return payload
 
 
+def assert_unreachable(base, token):
+    try:
+        status, _, body = http(
+            "GET", f"{base}/health", {"Authorization": f"Bearer {token}"}, timeout=1
+        )
+    except (urllib.error.URLError, ConnectionError, TimeoutError):
+        return
+    raise AssertionError(f"server still answers after stop: {status} {body}")
+
+
+def verifier_for(token):
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
 def main():
     if len(sys.argv) != 2:
         sys.exit("usage: native-smoke.py <libsunbird_mcp.so>")
@@ -85,27 +119,128 @@ def main():
     lib.sunbird_native_unload.argtypes = []
     assert lib.sunbird_native_init(None) == 0
 
+    # Before start: status is not running, next is null, stop is idempotent.
+    assert invoke(lib, "sunbird_mcp_status") == {
+        "ok": True,
+        "running": False,
+        "port": None,
+        "keys": 0,
+    }
+    assert invoke(lib, "sunbird_mcp_next") is None
+    assert invoke(lib, "sunbird_mcp_stop") == {"ok": True}
+
+    # Invalid arguments and malformed configs use the failure shape and never start a server.
+    for payload in ["", "not json", "{", '{"port":70000}']:
+        failed = invoke(lib, "sunbird_mcp_start", payload)
+        assert failed.get("ok") is False and "error" in failed, failed
+    failed = invoke(lib, "sunbird_mcp_start", b"\xff\xfe")
+    assert failed.get("ok") is False and "error" in failed, failed
+    failed = json.loads(invoke_raw(lib, "sunbird_mcp_start", None).decode())
+    assert failed.get("ok") is False and "error" in failed, failed
+    failed = json.loads(invoke_raw(lib, "sunbird_mcp_start", None, 5).decode())
+    assert failed.get("ok") is False and "error" in failed, failed
+    failed = json.loads(invoke_raw(lib, "sunbird_mcp_start", None, 2**64 - 1).decode())
+    assert failed.get("ok") is False and "error" in failed, failed
+
+    failed = invoke(
+        lib,
+        "sunbird_mcp_start",
+        json.dumps({"keys": [{"name": "bad", "verifier": "abcd"}]}),
+    )
+    assert failed.get("ok") is False and "64 hex digits" in failed["error"], failed
+
+    failed = invoke(lib, "sunbird_mcp_set_keys", json.dumps({"keys": []}))
+    assert failed.get("ok") is False and "not started" in failed["error"], failed
+    failed = invoke(lib, "sunbird_mcp_result", "not json")
+    assert failed.get("ok") is False and "invalid result" in failed["error"], failed
+    failed = invoke(lib, "sunbird_mcp_result", json.dumps({"id": "x", "ok": True}))
+    assert failed.get("ok") is False and "not started" in failed["error"], failed
+    assert invoke(lib, "sunbird_mcp_status")["running"] is False
+
+    # A port already held by someone else fails with a clear error and leaves the bridge stopped.
+    occupied = socket.socket()
+    occupied.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    occupied.bind(("127.0.0.1", 0))
+    occupied.listen(1)
+    busy_port = occupied.getsockname()[1]
+    failed = invoke(
+        lib,
+        "sunbird_mcp_start",
+        json.dumps({"port": busy_port, "keys": []}),
+    )
+    assert failed.get("ok") is False, failed
+    assert f"127.0.0.1:{busy_port}" in failed["error"], failed
+    assert invoke(lib, "sunbird_mcp_status")["running"] is False
+    occupied.close()
+
     port = free_port()
     base = f"http://127.0.0.1:{port}"
     token = "sbmcp_test_key_123"
-    verifier = hashlib.sha256(token.encode()).hexdigest()
     started = invoke(
         lib,
         "sunbird_mcp_start",
-        json.dumps({"port": port, "keys": [{"name": "test", "verifier": verifier}]}),
+        json.dumps({"port": port, "keys": [{"name": "test", "verifier": verifier_for(token)}]}),
     )
-    assert started.get("ok") is True, started
-    assert started["port"] == port, started
+    assert started == {
+        "ok": True,
+        "port": port,
+        "url": f"http://127.0.0.1:{port}/mcp",
+        "keys": 1,
+    }, started
+    assert invoke(lib, "sunbird_mcp_status") == {
+        "ok": True,
+        "running": True,
+        "port": port,
+        "keys": 1,
+    }
 
     # API-key auth at the MCP boundary.
-    status, _, _ = http("GET", f"{base}/health")
-    assert status == 401, status
+    status, headers, body = http("GET", f"{base}/health")
+    assert status == 401, (status, body)
+    assert headers.get("www-authenticate") == "Bearer", headers
+    assert json.loads(body) == {"error": "unauthorized"}, body
     status, _, _ = http("GET", f"{base}/health", {"Authorization": "Bearer wrong"})
+    assert status == 401, status
+    status, _, _ = http("GET", f"{base}/health", {"Authorization": "Basic " + token})
     assert status == 401, status
     status, _, body = http("GET", f"{base}/health", {"Authorization": f"Bearer {token}"})
     assert status == 200, (status, body)
     health = json.loads(body)
-    assert health["keys"] == 1 and health["tools"] == 19, health
+    assert health["keys"] == 1 and health["tools"] == 19 and health["port"] == port, health
+
+    # A bad start config while running leaves the current server and keys untouched.
+    failed = invoke(
+        lib,
+        "sunbird_mcp_start",
+        json.dumps({"port": port, "keys": [{"name": "bad", "verifier": "zz"}]}),
+    )
+    assert failed.get("ok") is False, failed
+    status, _, _ = http("GET", f"{base}/health", {"Authorization": f"Bearer {token}"})
+    assert status == 200, status
+    status, _, _ = http("GET", f"{base}/health", {"Authorization": f"Bearer {token}"})
+    assert status == 200, status
+
+    # Replacing the verifier list with an invalid one is refused; an empty list fails closed.
+    failed = invoke(
+        lib,
+        "sunbird_mcp_set_keys",
+        json.dumps({"keys": [{"name": "bad", "verifier": "zz"}]}),
+    )
+    assert failed.get("ok") is False, failed
+    status, _, _ = http("GET", f"{base}/health", {"Authorization": f"Bearer {token}"})
+    assert status == 200, status
+    assert invoke(lib, "sunbird_mcp_set_keys", json.dumps({"keys": []})) == {
+        "ok": True,
+        "count": 0,
+    }
+    status, _, _ = http("GET", f"{base}/health", {"Authorization": f"Bearer {token}"})
+    assert status == 401, status
+    assert invoke(lib, "sunbird_mcp_status")["keys"] == 0
+    assert invoke(
+        lib,
+        "sunbird_mcp_set_keys",
+        json.dumps({"keys": [{"name": "test", "verifier": verifier_for(token)}]}),
+    ) == {"ok": True, "count": 1}
 
     # MCP initialize without a key is refused, with a key gets a session.
     init_payload = json.dumps({
@@ -211,11 +346,10 @@ def main():
 
     # Replacing the verifier list revokes the old key and accepts the new one.
     other = "sbmcp_other_key_456"
-    other_verifier = hashlib.sha256(other.encode()).hexdigest()
     replaced = invoke(
         lib,
         "sunbird_mcp_set_keys",
-        json.dumps({"keys": [{"name": "other", "verifier": other_verifier}]}),
+        json.dumps({"keys": [{"name": "other", "verifier": verifier_for(other)}]}),
     )
     assert replaced == {"ok": True, "count": 1}, replaced
     status, _, _ = http("GET", f"{base}/health", {"Authorization": f"Bearer {token}"})
@@ -223,12 +357,95 @@ def main():
     status, _, body = http("GET", f"{base}/health", {"Authorization": f"Bearer {other}"})
     assert status == 200, (status, body)
 
+    # Starting again on the same port replaces the server (reload in place).
+    reloaded_key = "sbmcp_reloaded_key_789"
+    restarted = invoke(
+        lib,
+        "sunbird_mcp_start",
+        json.dumps({
+            "port": port,
+            "keys": [{"name": "reloaded", "verifier": verifier_for(reloaded_key)}],
+        }),
+    )
+    assert restarted == {
+        "ok": True,
+        "port": port,
+        "url": f"http://127.0.0.1:{port}/mcp",
+        "keys": 1,
+    }, restarted
+    status, _, _ = http("GET", f"{base}/health", {"Authorization": f"Bearer {other}"})
+    assert status == 401, status
+    status, _, _ = http("GET", f"{base}/health", {"Authorization": f"Bearer {reloaded_key}"})
+    assert status == 200, status
+    assert invoke(lib, "sunbird_mcp_status") == {
+        "ok": True,
+        "running": True,
+        "port": port,
+        "keys": 1,
+    }
+
+    # Stop releases the port, is idempotent, and status reflects it.
+    assert invoke(lib, "sunbird_mcp_stop") == {"ok": True}
+    assert_unreachable(base, reloaded_key)
+    assert invoke(lib, "sunbird_mcp_status") == {
+        "ok": True,
+        "running": False,
+        "port": None,
+        "keys": 0,
+    }
+    assert invoke(lib, "sunbird_mcp_stop") == {"ok": True}
+
+    # Init is safe to call again (Sunbird calls it on reload), and port 0 reports the real port.
+    assert lib.sunbird_native_init(None) == 0
+    ephemeral = invoke(
+        lib,
+        "sunbird_mcp_start",
+        json.dumps({"port": 0, "keys": [{"name": "ephemeral", "verifier": verifier_for(reloaded_key)}]}),
+    )
+    assert ephemeral.get("ok") is True, ephemeral
+    actual_port = ephemeral["port"]
+    assert actual_port != 0, ephemeral
+    assert ephemeral["url"] == f"http://127.0.0.1:{actual_port}/mcp", ephemeral
+    status, _, body = http(
+        "GET",
+        f"http://127.0.0.1:{actual_port}/health",
+        {"Authorization": f"Bearer {reloaded_key}"},
+    )
+    assert status == 200, (status, body)
+    assert invoke(lib, "sunbird_mcp_status")["port"] == actual_port
+
     lib.sunbird_native_unload()
-    try:
-        http("GET", f"{base}/health", {"Authorization": f"Bearer {other}"}, timeout=1)
-        raise AssertionError("server still answers after unload")
-    except urllib.error.URLError:
-        pass
+    assert_unreachable(f"http://127.0.0.1:{actual_port}", reloaded_key)
+    assert invoke(lib, "sunbird_mcp_status") == {
+        "ok": True,
+        "running": False,
+        "port": None,
+        "keys": 0,
+    }
+
+    # A Sunbird reload calls init again after unload; the same port can be bound again.
+    assert lib.sunbird_native_init(None) == 0
+    reloaded = invoke(
+        lib,
+        "sunbird_mcp_start",
+        json.dumps({"port": actual_port, "keys": [{"name": "after-unload", "verifier": verifier_for(reloaded_key)}]}),
+    )
+    assert reloaded.get("ok") is True, reloaded
+    status, _, body = http(
+        "GET",
+        f"http://127.0.0.1:{actual_port}/health",
+        {"Authorization": f"Bearer {reloaded_key}"},
+    )
+    assert status == 200, (status, body)
+    lib.sunbird_native_unload()
+    assert_unreachable(f"http://127.0.0.1:{actual_port}", reloaded_key)
+    lib.sunbird_native_unload()
+    assert invoke(lib, "sunbird_mcp_status") == {
+        "ok": True,
+        "running": False,
+        "port": None,
+        "keys": 0,
+    }
     print("smoke: PASS")
 
 

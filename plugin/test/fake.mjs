@@ -88,6 +88,7 @@ export function makeBridge(options = {}) {
   const native = {
     async load(url, sha256) {
       b.nativeLoads.push({ url, sha256 });
+      if (options.loadGate) await options.loadGate;
       return b.libraryId;
     },
     call(id, name, arg) {

@@ -869,8 +869,16 @@
     try {
       libraryId = await phoenix.native.load(
         "https://github.com/sunbird-mcp/sunbird-mcp/releases/latest/download/libsunbird_mcp.so",
-        "7d93fa1d65b7cccb3a905827bb524608a4357cb5ca1de8bd90b82b0e24441d3f"
+        "ad35e389e96306472cbacd90d9bc9213eca1c28f4d12af662d4c19a9454b1c0e"
       );
+      if (stopped) {
+        try {
+          callNative("sunbird_mcp_stop");
+        } catch {
+        }
+        libraryId = null;
+        return;
+      }
       const reply = callNative(
         "sunbird_mcp_start",
         JSON.stringify({ port: BRIDGE_PORT, keys: verifiers() })

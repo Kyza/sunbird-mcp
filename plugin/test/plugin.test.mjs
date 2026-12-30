@@ -297,6 +297,21 @@ test("a missing phoenix.native is logged clearly and does not throw", async () =
   b.unload?.();
 });
 
+test("unloading while Sunbird is still loading native code does not start the bridge", async () => {
+  let release;
+  const loadGate = new Promise((resolve) => {
+    release = resolve;
+  });
+  const b = makeBridge({ loadGate });
+  load(b);
+  await waitFor(() => b.nativeLoads.length === 1);
+  b.unload();
+  release();
+  await settle();
+  assert.equal(b.startConfig, null);
+  assert.match(b.calls.map((call) => call.name).join("\n"), /sunbird_mcp_stop/);
+});
+
 test("base64 helpers round-trip and reject malformed input", async () => {
   const here = dirname(fileURLToPath(import.meta.url));
   const built = await build({

@@ -44,8 +44,15 @@ Arguments and replies are UTF-8 JSON. Every export replies exactly once.
   - `op: "eval"`: `args` is `{"code": string}`.
 - The plugin's answer is `{"id", "ok": true, "value": <JSON>}` or
   `{"id", "ok": false, "error": "<message>"}`.
-- `sunbird_native_unload` and `sunbird_mcp_stop` are idempotent; a reload starts a fresh server on the
-  same port.
+- `sunbird_native_unload` and `sunbird_mcp_stop` are idempotent; a reload calls `sunbird_native_init`
+  again and starts a fresh server on the same port.
+- `sunbird_mcp_start` validates the config before replacing a running server. Starting on a
+  port already in use replies `{ok: false, error}` and leaves the bridge stopped (`status` reports
+  `running: false`). `sunbird_mcp_start` with `port: 0` binds an ephemeral port and returns the
+  actual `port` and `url`.
+- Every export replies exactly once, including on malformed JSON, invalid UTF-8, a null argument
+  pointer and a Rust panic (`{ok: false, error: "the native bridge panicked"}`). A null `reply`
+  callback is ignored rather than called.
 - There is no `/next`, `/result`, `/switches`, `X-Bridge-Secret` or bridge secret file. The plugin is
   the only holder of the raw API keys; the bridge receives only the verifiers above.
 
