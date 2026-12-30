@@ -541,6 +541,8 @@
   var MAX_SECRET_BYTES = 1024;
   var SECRET_NAME = /^[A-Za-z0-9_-]{1,64}$/;
   var SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+  var RAW_KEY = /^sbmcp_[0-9a-f]{64}$/;
+  var VERIFIER = /^[0-9a-f]{64}$/;
   var records = [];
   var loaded = false;
   var loading = null;
@@ -566,13 +568,10 @@
     return bytesToHex(sha256(utf8Encode(key)));
   }
   function verifiers() {
-    return records.map((record) => ({ name: record.name, verifier: verifierFor(record.key) }));
+    return records.map((record) => ({ name: record.name, verifier: record.verifier }));
   }
   function listKeys() {
     return records.map((record) => ({ ...record }));
-  }
-  function maskKey(key) {
-    return key.length <= 14 ? `${key.slice(0, 4)}\u2026` : `${key.slice(0, 10)}\u2026${key.slice(-4)}`;
   }
   function randomHex(length) {
     if (typeof phoenix.randomBytes !== "function") {
@@ -584,7 +583,7 @@
     }
     return bytesToHex(bytes);
   }
-  function isRawKey(value) {
+  function isStoredValue(value) {
     return typeof value === "string" && value.length > 0 && !value.includes("\0") && utf8Encode(value).length <= MAX_SECRET_BYTES;
   }
   function secretName(slug) {
@@ -634,12 +633,12 @@
       return false;
     }
   }
-  async function readRawKey(slug) {
+  async function readStoredValue(slug) {
     const name = secretName(slug);
     if (keyring) {
       try {
         const value2 = await phoenix.secrets.get(name);
-        if (isRawKey(value2)) return { key: value2, fromKeyring: true };
+        if (isStoredValue(value2)) return { value: value2, fromKeyring: true };
       } catch (err) {
         phoenix.log.warn(
           `sunbird-mcp: system keychain read failed; using plugin storage: ${redactSecrets(errorText(err))}`
@@ -648,15 +647,15 @@
       }
     }
     const value = phoenix.storage.get(name);
-    return isRawKey(value) ? { key: value, fromKeyring: false } : null;
+    return isStoredValue(value) ? { value, fromKeyring: false } : null;
   }
-  async function writeRawKey(slug, key) {
+  async function writeStoredValue(slug, verifier) {
     const name = secretName(slug);
-    if (!isRawKey(key)) throw new Error("refusing to store an invalid API key");
+    if (!VERIFIER.test(verifier)) throw new Error("refusing to store an invalid API key verifier");
     if (keyring) {
       try {
-        await phoenix.secrets.set(name, key);
-        return;
+        await phoenix.secrets.set(name, verifier);
+        return "keyring";
       } catch (err) {
         phoenix.log.warn(
           `sunbird-mcp: system keychain write failed; using plugin storage: ${redactSecrets(errorText(err))}`
@@ -664,9 +663,10 @@
         keyring = false;
       }
     }
-    phoenix.storage.set(name, key);
+    phoenix.storage.set(name, verifier);
+    return "storage";
   }
-  async function removeRawKey(slug) {
+  async function removeStoredValue(slug) {
     const name = secretName(slug);
     if (keyring) {
       try {
@@ -678,6 +678,11 @@
       }
     }
     phoenix.storage.delete(name);
+  }
+  function parseStoredValue(value) {
+    if (RAW_KEY.test(value)) return { verifier: verifierFor(value), migrated: true };
+    if (VERIFIER.test(value)) return { verifier: value, migrated: false };
+    return null;
   }
   function loadKeys() {
     if (loaded) return Promise.resolve();
@@ -692,24 +697,45 @@
       const index = readIndex();
       const next = [];
       for (const entry of index) {
-        const stored = await readRawKey(entry.slug);
+        const stored = await readStoredValue(entry.slug);
         if (stored === null) {
           phoenix.log.warn(
             `sunbird-mcp: stored API key "${redactSecrets(entry.name)}" is missing; it will be dropped when the key list is next saved`
           );
           continue;
         }
-        if (!stored.fromKeyring && keyring) {
+        const parsed = parseStoredValue(stored.value);
+        if (parsed === null) {
+          phoenix.log.warn(
+            `sunbird-mcp: stored API key "${redactSecrets(entry.name)}" is damaged; it will be dropped when the key list is next saved`
+          );
+          continue;
+        }
+        if (parsed.migrated) {
+          phoenix.log.info(
+            `sunbird-mcp: migrated API key "${redactSecrets(entry.name)}" to a one-time verifier; the raw key was discarded`
+          );
           try {
-            await phoenix.secrets.set(secretName(entry.slug), stored.key);
+            const usedKeyring = await writeStoredValue(entry.slug, parsed.verifier);
+            if (usedKeyring === "keyring" && stored.fromKeyring === false) {
+              phoenix.storage.delete(secretName(entry.slug));
+            }
+          } catch (err) {
+            phoenix.log.warn(
+              `sunbird-mcp: could not migrate API key "${redactSecrets(entry.name)}": ${redactSecrets(errorText(err))}`
+            );
+          }
+        } else if (!stored.fromKeyring && keyring) {
+          try {
+            await phoenix.secrets.set(secretName(entry.slug), parsed.verifier);
             phoenix.storage.delete(secretName(entry.slug));
           } catch (err) {
             phoenix.log.warn(
-              `sunbird-mcp: system keychain write failed; keeping the key in plugin storage: ${redactSecrets(errorText(err))}`
+              `sunbird-mcp: system keychain write failed; keeping the verifier in plugin storage: ${redactSecrets(errorText(err))}`
             );
           }
         }
-        next.push({ ...entry, key: stored.key });
+        next.push({ ...entry, verifier: parsed.verifier });
       }
       records = next;
       loaded = true;
@@ -730,24 +756,11 @@
     const collapsed = requested.replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim();
     return nameChars(collapsed).slice(0, MAX_NAME_CHARS).join("").trim();
   }
-  function withSuffix(base, suffix) {
-    const suffixLength = Array.from(suffix).length;
-    const room = Math.max(1, MAX_NAME_CHARS - suffixLength);
-    return `${nameChars(base).slice(0, room).join("").trimEnd()}${suffix}`;
-  }
-  function uniqueName(requested) {
+  function uniqueName() {
     const taken = new Set(records.map((record) => record.name.toLowerCase()));
-    const base = cleanName(requested);
-    if (!base) {
-      let n = 1;
-      while (taken.has(`key-${n}`)) n += 1;
-      return `key-${n}`;
-    }
-    if (!taken.has(base.toLowerCase())) return base;
-    for (let n = 2; ; n += 1) {
-      const candidate = withSuffix(base, `-${n}`);
-      if (!taken.has(candidate.toLowerCase())) return candidate;
-    }
+    let n = 1;
+    while (taken.has(`key-${n}`)) n += 1;
+    return `key-${n}`;
   }
   function uniqueSlug(name) {
     const taken = new Set(records.map((record) => record.slug));
@@ -767,15 +780,16 @@
     );
     return run2;
   }
-  function generateKey(requestedName = "") {
+  function generateKey() {
     return serialize(async () => {
       await loadKeys();
-      const name = uniqueName(requestedName);
+      const name = uniqueName();
       const slug = uniqueSlug(name);
       const key = `${KEY_MARK}${randomHex(KEY_RANDOM_BYTES)}`;
+      const verifier = verifierFor(key);
       const createdAt = (/* @__PURE__ */ new Date()).toISOString();
-      await writeRawKey(slug, key);
-      const record = { name, slug, createdAt, key };
+      await writeStoredValue(slug, verifier);
+      const record = { name, slug, createdAt, verifier };
       records.push(record);
       try {
         writeIndex();
@@ -783,13 +797,39 @@
         const index = records.indexOf(record);
         if (index >= 0) records.splice(index, 1);
         try {
-          await removeRawKey(slug);
+          await removeStoredValue(slug);
         } catch {
         }
         throw err;
       }
       notifyChanged();
-      return { ...record };
+      return { ...record, key };
+    });
+  }
+  function renameKey(target2, requestedName) {
+    return serialize(async () => {
+      await loadKeys();
+      const name = cleanName(requestedName);
+      if (!name) throw new Error("the new API key name is empty");
+      const trimmed = target2.trim();
+      const index = records.findIndex(
+        (record) => record.slug === trimmed || record.name.toLowerCase() === trimmed.toLowerCase()
+      );
+      if (index < 0) throw new Error(`no API key named "${trimmed}"`);
+      const duplicate = records.some(
+        (record, i) => i !== index && record.name.toLowerCase() === name.toLowerCase()
+      );
+      if (duplicate) throw new Error(`an API key named "${name}" already exists`);
+      const previous = records[index];
+      records[index] = { ...previous, name };
+      try {
+        writeIndex();
+      } catch (err) {
+        records[index] = previous;
+        throw err;
+      }
+      notifyChanged();
+      return { ...records[index] };
     });
   }
   function revokeKey(slug) {
@@ -798,7 +838,7 @@
       const index = records.findIndex((record) => record.slug === slug);
       if (index < 0) return null;
       const removed = records[index];
-      await removeRawKey(slug);
+      await removeStoredValue(slug);
       records.splice(index, 1);
       try {
         writeIndex();
@@ -1065,6 +1105,8 @@
 
   // src/settings.ts
   var openPage = null;
+  var renameTarget = null;
+  var renameTo = "";
   function closePage() {
     if (openPage) {
       try {
@@ -1078,7 +1120,7 @@
     try {
       if (typeof phoenix.ui?.copy === "function") {
         phoenix.ui.copy(text);
-        if (typeof phoenix.ui?.toast === "function") phoenix.ui.toast(`Copied ${what}`);
+        if (typeof phoenix.ui?.toast === "function") phoenix.ui.toast(`Copied ${what}.`);
         return true;
       }
       phoenix.log.warn(`sunbird-mcp: clipboard is unavailable; could not copy ${what}`);
@@ -1087,14 +1129,86 @@
     }
     return false;
   }
-  async function generateFromSettings() {
+  async function saveGeneratedName(record, requested) {
+    try {
+      const renamed = await renameKey(record.slug, requested);
+      phoenix.log.info(`sunbird-mcp: named API key "${renamed.name}"`);
+      openOneTimeKeyPage({ ...record, name: renamed.name });
+    } catch (err) {
+      phoenix.log.warn(
+        `sunbird-mcp: could not save the API key name: ${redactSecrets(errorText(err))}`
+      );
+    }
+  }
+  function openOneTimeKeyPage(record) {
+    closePage();
+    let pendingName = record.name;
+    const sections = [
+      {
+        type: "notice",
+        variant: "danger",
+        title: "Copy This API Key Now",
+        text: `This Is The Only Time API Key "${record.name}" Will Be Shown. The Plugin Stores Only Its SHA-256 Verifier, So The Key Cannot Be Recovered Later.`
+      },
+      { type: "code", title: record.name, text: record.key },
+      {
+        type: "field",
+        title: "API Key Name",
+        description: "Type A Name For This Key, Then Press Save Name.",
+        value: record.name,
+        onInput: (text) => {
+          pendingName = text;
+        }
+      },
+      {
+        type: "buttons",
+        buttons: [
+          {
+            label: "Save Name",
+            primary: true,
+            onPress: () => {
+              void saveGeneratedName(record, pendingName);
+            }
+          },
+          {
+            label: "Copy API Key Again",
+            onPress: () => {
+              if (copyText(record.key, `API Key "${record.name}"`)) {
+                phoenix.log.info(`sunbird-mcp: copied API key "${record.name}" to the clipboard`);
+              }
+            }
+          },
+          {
+            label: "Done",
+            onPress: () => {
+              closePage();
+            }
+          }
+        ]
+      }
+    ];
+    try {
+      openPage = phoenix.ui.openPage({
+        title: `API Key "${record.name}" (Shown Once)`,
+        sections
+      });
+    } catch (err) {
+      phoenix.log.warn(
+        `sunbird-mcp: could not open the one-time API key page: ${redactSecrets(errorText(err))}`
+      );
+    }
+  }
+  async function generateAndShow() {
     try {
       await loadKeys();
-      const record = await generateKey(String(settings.key_name ?? ""));
-      copyText(record.key, `API key "${record.name}"`);
+      const record = await generateKey();
       phoenix.log.info(
-        `sunbird-mcp: generated API key "${record.name}" (${keyringInUse() ? "system keychain" : "plugin storage"})`
+        `sunbird-mcp: generated API key "${record.name}"; shown once, only its verifier is stored (${keyringInUse() ? "system keychain" : "plugin storage"})`
       );
+      if (copyText(record.key, `API Key "${record.name}"`)) {
+        phoenix.log.info(`sunbird-mcp: copied API key "${record.name}" to the clipboard`);
+      }
+      openOneTimeKeyPage(record);
     } catch (err) {
       phoenix.log.error(
         `sunbird-mcp: could not generate an API key: ${redactSecrets(errorText(err))}`
@@ -1114,9 +1228,32 @@
       );
     }
   }
-  async function generateFromPage() {
-    await generateFromSettings();
-    await openKeysPage();
+  async function renameFromPage() {
+    try {
+      if (renameTarget === null) throw new Error("no API key is selected");
+      if (renameTo.trim() === "") throw new Error("type the new name first");
+      const renamed = await renameKey(renameTarget, renameTo);
+      phoenix.log.info(`sunbird-mcp: renamed API key to "${renamed.name}"`);
+      await openKeysPage();
+    } catch (err) {
+      phoenix.log.warn(
+        `sunbird-mcp: could not rename the API key: ${redactSecrets(errorText(err))}`
+      );
+    }
+  }
+  async function renameFromSettings() {
+    try {
+      const target2 = String(settings.rename_from ?? "").trim();
+      const next = String(settings.rename_to ?? "").trim();
+      if (!target2) throw new Error("fill in the current key name first");
+      if (!next) throw new Error("fill in the new key name first");
+      const renamed = await renameKey(target2, next);
+      phoenix.log.info(`sunbird-mcp: renamed API key "${target2}" to "${renamed.name}"`);
+    } catch (err) {
+      phoenix.log.warn(
+        `sunbird-mcp: could not rename the API key: ${redactSecrets(errorText(err))}`
+      );
+    }
   }
   async function openKeysPage() {
     try {
@@ -1124,40 +1261,34 @@
       closePage();
       const keys = listKeys();
       const status = bridgeStatus();
+      renameTarget = keys[0]?.slug ?? null;
+      renameTo = "";
       const sections = [
         {
           type: "code",
-          title: "Bridge",
-          text: `${status.running ? `running on http://127.0.0.1:${status.port}/mcp` : "not running (check Sunbird's log for the native bridge error)"}
-API keys: ${keys.length} (${keyringInUse() ? "system keychain" : "plugin storage"})`
+          title: "Bridge Status",
+          text: `${status.running ? `Running On http://127.0.0.1:${status.port}/mcp` : "Not Running (Check Sunbird's Log For The Native Bridge Error)"}
+API Keys: ${keys.length} (${keyringInUse() ? "System Keychain" : "Plugin Storage"})
+API Keys Are Shown Only Once, When Generated. They Cannot Be Copied Or Recovered Here.`
         }
       ];
       if (keys.length === 0) {
         sections.push({
           type: "text",
-          title: "API keys",
-          text: "No API keys yet. Generate one from the settings button or the button below."
+          title: "API Keys",
+          text: "No API Keys Yet. Generate One From The Settings Button Or The Button Below."
         });
       }
       for (const record of keys) {
         sections.push({
           type: "code",
           title: record.name,
-          text: `${maskKey(record.key)}
-created ${record.createdAt}`
+          text: `Created ${record.createdAt}
+Verifier ${record.verifier.slice(0, 16)}\u2026`
         });
         sections.push({
           type: "buttons",
           buttons: [
-            {
-              label: `Copy ${record.name}`,
-              primary: true,
-              onPress: () => {
-                if (copyText(record.key, `API key "${record.name}"`)) {
-                  phoenix.log.info(`sunbird-mcp: copied API key "${record.name}"`);
-                }
-              }
-            },
             {
               label: `Revoke ${record.name}`,
               danger: true,
@@ -1168,18 +1299,51 @@ created ${record.createdAt}`
           ]
         });
       }
+      if (keys.length > 0) {
+        sections.push({
+          type: "select",
+          title: "Rename API Key: Which One?",
+          description: "Pick A Key, Type Its New Name Below, Then Press Rename.",
+          options: keys.map((record) => ({ label: record.name, value: record.slug })),
+          value: keys[0].slug,
+          onChange: (value) => {
+            renameTarget = value;
+          }
+        });
+        sections.push({
+          type: "field",
+          title: "Rename API Key: New Name",
+          description: "Renaming Changes Only The Label. The Key Itself And Its Verifier Stay The Same.",
+          value: "",
+          onInput: (text) => {
+            renameTo = text;
+          }
+        });
+        sections.push({
+          type: "buttons",
+          buttons: [
+            {
+              label: "Rename Selected Key",
+              primary: true,
+              onPress: () => {
+                void renameFromPage();
+              }
+            }
+          ]
+        });
+      }
       sections.push({
         type: "buttons",
         buttons: [
           {
-            label: "Generate another key",
+            label: "Generate API Key",
             onPress: () => {
-              void generateFromPage();
+              void generateAndShow();
             }
           }
         ]
       });
-      openPage = phoenix.ui.openPage({ title: "sunbird-mcp API keys", sections });
+      openPage = phoenix.ui.openPage({ title: "sunbird-mcp API Keys", sections });
     } catch (err) {
       phoenix.log.error(
         `sunbird-mcp: could not open the API key page: ${redactSecrets(errorText(err))}`
@@ -1187,32 +1351,46 @@ created ${record.createdAt}`
     }
   }
   var settings = phoenix.settings.define({
-    key_name: {
-      type: "text",
-      title: "New API key name",
-      description: "Optional name for the next generated key; blank names it key-1, key-2, ...",
-      default: ""
-    },
     generate_key: {
       type: "button",
-      title: "Generate API key",
-      description: "Generate a named API key, store it in the system keychain when available, accept it on the bridge and copy it",
+      title: "Generate API Key",
+      description: "Generate An API Key, Copy It To The Clipboard, And Open The Naming Dialog. The Key Is Shown Only Once; Only Its SHA-256 Verifier Is Stored.",
       onPress: () => {
-        void generateFromSettings();
+        void generateAndShow();
       }
     },
     show_keys: {
       type: "button",
-      title: "Show API keys",
-      description: "List stored keys with Copy and Revoke buttons, and show the bridge status",
+      title: "Show API Keys",
+      description: "List Key Names With Rename And Revoke Controls And Show The Bridge Status. Keys Cannot Be Shown Or Copied Again.",
       onPress: () => {
         void openKeysPage();
       }
     },
+    rename_from: {
+      type: "text",
+      title: "Rename API Key: Current Name",
+      description: "The Existing Key Name, Or Its Slug.",
+      default: ""
+    },
+    rename_to: {
+      type: "text",
+      title: "Rename API Key: New Name",
+      description: "The New Name. It Must Not Already Be Used By Another Key.",
+      default: ""
+    },
+    rename_key: {
+      type: "button",
+      title: "Rename API Key",
+      description: "Rename The Key Named In The Two Rows Above. The Key Itself Is Unchanged.",
+      onPress: () => {
+        void renameFromSettings();
+      }
+    },
     restart_bridge: {
       type: "button",
-      title: "Restart bridge",
-      description: "Restart the loopback MCP server on port 8787",
+      title: "Restart Bridge",
+      description: "Restart The Loopback MCP Server On Port 8787.",
       onPress: () => {
         void restartBridge();
       }

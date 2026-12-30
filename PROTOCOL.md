@@ -220,6 +220,10 @@ Plugin-internal storage (through Sunbird, not a file this repo writes directly):
 
 ```
 phoenix.storage["sunbird-mcp-keys-index"]   [{name, slug, createdAt}] (no key material)
-phoenix.secrets["sunbird-mcp-key-<slug>"]   raw API key, when the system keychain is available
-phoenix.storage["sunbird-mcp-key-<slug>"]   fallback raw key only when phoenix.secrets is unavailable
+phoenix.secrets["sunbird-mcp-key-<slug>"]   SHA-256 verifier only, when the system keychain is available
+phoenix.storage["sunbird-mcp-key-<slug>"]   fallback SHA-256 verifier only when phoenix.secrets is unavailable
 ```
+
+Raw API keys are never persisted. `generateKey` returns the raw key once in memory for the clipboard
+and the one-time naming dialog; after that the plugin can only verify a presented key. Renaming a key
+updates the index `name` only.

@@ -13,10 +13,11 @@ and queues it. The plugin polls `sunbird_mcp_next` through `phoenix.native.call`
 `phoenix.<path>` call (or `eval`), and posts the answer with `sunbird_mcp_result`. That chain is the
 only path to Discord; never add another.
 
-Raw API keys live only in the plugin (system keychain through `phoenix.secrets`, falling back to
-`phoenix.storage`). The bridge only ever receives `{name, verifier}` where `verifier` is the
-lowercase hex SHA-256 of the key. There is no separate bridge process, no `X-Bridge-Secret`, and no
-plugin-to-bridge secret file.
+Raw API keys exist only in the plugin's memory, for the single generation that copies and shows
+one; they are never persisted. The plugin stores only each key's SHA-256 verifier (in the system
+keychain through `phoenix.secrets`, falling back to `phoenix.storage`). The bridge only ever
+receives `{name, verifier}`. Keys may be renamed, but a raw key can never be shown or copied again.
+There is no separate bridge process, no `X-Bridge-Secret`, and no plugin-to-bridge secret file.
 
 ## Workspace Overview
 
@@ -39,14 +40,15 @@ A Rust workspace (`bridge`) plus a TypeScript plugin:
 - `bridge/tests/acceptance.rs`: HTTP tests of auth, `tools/list`, `tools/call` and errors with a
   fake plugin polling the chain.
 - `plugin/src/index.ts`: entry; loads keys, sets up settings and the Op loop.
-- `plugin/src/keys.ts`: named API keys, keychain/fallback storage, SHA-256 verifiers, masking.
+- `plugin/src/keys.ts`: named API keys, one-time raw key return, verifier-only keychain/fallback
+  storage, SHA-256 verifiers, rename/revoke.
 - `plugin/src/bridge.ts`: loads the native library, starts/restarts the server, polls Ops and
   delivers results; logs Op name/path only.
 - `plugin/src/ops.ts`: executes `call` (dot-path into `phoenix`, byte-marker decoding,
   FetchResponse handling, value encoding) and `eval`.
-- `plugin/src/bytes.ts`: base64/hex helpers, `decodeByteMarkers`, `encodeValue`, `jsonSafe`.
-- `plugin/src/settings.ts`: settings rows (key name, Generate API key, Show API keys, Restart
-  bridge) and the API key page.
+- `plugin/src/bytes.ts`: base64/hex/UTF-8 helpers, `decodeByteMarkers`, `encodeValue`, `jsonSafe`.
+- `plugin/src/settings.ts`: settings rows (Generate API key, Show API keys, Rename API key, Restart
+  bridge), the one-time naming dialog, and the API key page.
 - `plugin/src/phoenix.d.ts`: references `reference/phoenix.d.ts` (Sunbird v0.8.9 types).
 - `plugin/test/fake.mjs` and `plugin/test/plugin.test.mjs`: the bundle run as
   `Function("phoenix", source)` against a fake `phoenix` (including a fake native bridge).
@@ -139,11 +141,15 @@ Write code for the engineer who has to change it next.
 
 ## Plugin
 
-- The plugin is the only holder of raw API keys. Generate keys with
-  `phoenix.randomBytes` when available, store them through `phoenix.secrets`
-  when it works, and fall back to `phoenix.storage` with a warning.
+- Generate keys with `phoenix.randomBytes` (require it; never fall back to
+  `Math.random`). A raw key is copied and shown exactly once in the naming
+  dialog, then discarded; only its SHA-256 verifier is stored (in
+  `phoenix.secrets` when it works, otherwise `phoenix.storage` with a
+  warning). Renaming a key changes only its label.
 - Only send SHA-256 verifiers to the native bridge (`sunbird_mcp_start`,
-  `sunbird_mcp_set_keys`). Never pass raw keys to native code.
+  `sunbird_mcp_set_keys`). Never pass raw keys to native code or store them.
+- UI labels, titles, descriptions and buttons use real title case (every word
+  capitalized) with complete punctuation.
 - The Op loop is the only way in: poll `sunbird_mcp_next`, execute, post
   `sunbird_mcp_result`. Use `phoenix.sleep(20)` between empty polls; there are
   no JS timers.

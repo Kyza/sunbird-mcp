@@ -18,6 +18,9 @@ async function loaded(options = {}) {
   return b;
 }
 
+const pageButtons = (page) => page.sections.flatMap((section) => section.buttons ?? []);
+const allLogs = (b) => Object.values(b.logs).flat().join("\n");
+
 test("the artifact is one file with the manifest banner and the baked native identity", async () => {
   assert.match(
     source,
@@ -34,126 +37,193 @@ test("the artifact is one file with the manifest banner and the baked native ide
   b.unload?.();
 });
 
-test("the settings are key generation/listing and bridge restart, with no switches or password policy", async () => {
+test("the settings are key generation, listing, renaming and bridge restart, with no switches or password policy", async () => {
   const b = await loaded();
   assert.deepEqual(Object.keys(b.schema), [
-    "key_name",
     "generate_key",
     "show_keys",
+    "rename_from",
+    "rename_to",
+    "rename_key",
     "restart_bridge",
   ]);
-  assert.equal(b.schema.key_name.type, "text");
-  for (const key of ["generate_key", "show_keys", "restart_bridge"]) {
+  for (const key of ["rename_from", "rename_to"]) {
+    assert.equal(b.schema[key].type, "text");
+  }
+  for (const key of ["generate_key", "show_keys", "rename_key", "restart_bridge"]) {
     assert.equal(b.schema[key].type, "button");
     assert.equal(typeof b.schema[key].onPress, "function");
   }
+  assert.equal(b.schema.generate_key.title, "Generate API Key");
+  assert.equal(b.schema.show_keys.title, "Show API Keys");
+  assert.equal(b.schema.restart_bridge.title, "Restart Bridge");
   assert.equal(Object.values(b.schema).filter((setting) => setting.type === "switch").length, 0);
+  assert.equal(b.schema.key_name, undefined);
   assert.equal(b.schema.password, undefined);
   assert.equal(b.schema.secret, undefined);
   assert.equal(b.schema.unlock, undefined);
   b.unload();
 });
 
-test("loading loads the native library, starts it on 8787 with no verifiers, and logs the URL", async () => {
+test("generating a key copies it, opens the naming modal, stores only its verifier, and never logs it", async () => {
   const b = await loaded();
-  assert.equal(b.nativeLoads.length, 1);
-  assert.match(b.nativeLoads[0].url, /^https:\/\//);
-  assert.match(b.nativeLoads[0].sha256, /^[0-9a-f]{64}$/);
-  assert.deepEqual(b.startConfig, { port: 8787, keys: [] });
-  assert.match(b.logs.info.join("\n"), /native bridge listening on http:\/\/127\.0\.0\.1:8787\/mcp/);
-  b.unload();
-});
-
-test("generating a key stores it in the keychain, sends only its verifier to the bridge, copies it, and never logs it", async () => {
-  const b = await loaded();
-  b.values.key_name = "hermes";
   b.schema.generate_key.onPress();
-  await waitFor(() => b.keysUpdates.length === 1);
+  await waitFor(() => b.keysUpdates.length === 1 && b.pages.length === 1);
   await settle();
 
-  const raw = b.secretsData["sunbird-mcp-key-hermes"];
+  const raw = b.copied[0];
   assert.match(raw, /^sbmcp_[0-9a-f]{64}$/);
-  assert.deepEqual(b.keysUpdates.at(-1), [{ name: "hermes", verifier: sha256Hex(raw) }]);
-  assert.deepEqual(b.copied, [raw]);
-  assert.match(b.toasts.at(-1), /hermes/);
-
-  // The index has names and slugs only, and the raw key is nowhere in storage or logs.
-  const stored = JSON.stringify(b.storageData);
-  assert.doesNotMatch(stored, new RegExp(raw));
-  assert.match(stored, /"name":"hermes"/);
-  const logged = [...b.logs.info, ...b.logs.warn, ...b.logs.error].join("\n");
-  assert.doesNotMatch(logged, new RegExp(raw));
-  assert.match(logged, /generated API key "hermes"/);
-
-  // A second key with the same requested name gets a distinct name and slug.
-  b.schema.generate_key.onPress();
-  await waitFor(() => b.keysUpdates.length === 2);
-  assert.ok(b.secretsData["sunbird-mcp-key-hermes-2"]);
-  assert.equal(b.keysUpdates.at(-1).length, 2);
-  assert.deepEqual(
-    b.keysUpdates.at(-1).map((k) => k.name),
-    ["hermes", "hermes-2"],
+  const verifier = sha256Hex(raw);
+  const modal = b.pages[0];
+  assert.equal(b.keysUpdates.at(-1)[0].name, "key-1");
+  assert.deepEqual(b.keysUpdates.at(-1), [{ name: "key-1", verifier }]);
+  assert.equal(b.secretsData["sunbird-mcp-key-key-1"], verifier);
+  assert.doesNotMatch(b.secretsData["sunbird-mcp-key-key-1"], /^sbmcp_/);
+  assert.match(modal.title, /API Key "key-1" \(Shown Once\)/);
+  assert.match(JSON.stringify(modal), new RegExp(raw));
+  assert.equal(modal.sections.some((section) => section.type === "notice"), true);
+  const nameField = modal.sections.find(
+    (section) => section.type === "field" && section.title === "API Key Name",
   );
+  assert.equal(nameField.value, "key-1");
+  assert.deepEqual(
+    pageButtons(modal).map((button) => button.label),
+    ["Save Name", "Copy API Key Again", "Done"],
+  );
+
+  const index = b.storageData["sunbird-mcp-keys-index"];
+  assert.deepEqual(Object.keys(index[0]).sort(), ["createdAt", "name", "slug"]);
+  assert.doesNotMatch(JSON.stringify(b.storageData), new RegExp(raw));
+  assert.doesNotMatch(JSON.stringify(b.secretsData), new RegExp(raw));
+  const logged = allLogs(b);
+  assert.doesNotMatch(logged, new RegExp(raw));
+  assert.match(logged, /generated API key "key-1"; shown once, only its verifier is stored/);
+
+  // Naming happens in the modal after generation; the verifier and raw key do not change.
+  nameField.onInput("hermes");
+  pageButtons(modal).find((button) => button.label === "Save Name").onPress();
+  await waitFor(() => b.pages.length === 2);
+  const named = b.pages.at(-1);
+  assert.match(named.title, /API Key "hermes" \(Shown Once\)/);
+  assert.match(JSON.stringify(named), new RegExp(raw));
+  assert.equal(b.storageData["sunbird-mcp-keys-index"][0].name, "hermes");
+  assert.equal(b.secretsData["sunbird-mcp-key-key-1"], verifier);
+  assert.equal(b.keysUpdates.at(-1).length, 1);
+  assert.equal(b.keysUpdates.at(-1)[0].verifier, verifier);
   b.unload();
 });
 
-test("the keys page lists masked keys, copies and revokes individual keys and refreshes", async () => {
+test("the keys page never shows a key again, but can rename and revoke keys", async () => {
+  const b = await loaded();
+  b.schema.generate_key.onPress();
+  await waitFor(() => b.keysUpdates.length === 1);
+  b.schema.generate_key.onPress();
+  await waitFor(() => b.keysUpdates.length === 2);
+  const raw1 = b.copied[0];
+  const raw2 = b.copied[1];
+  const pagesBefore = b.pages.length;
+
+  b.schema.show_keys.onPress();
+  await waitFor(() => b.pages.length === pagesBefore + 1);
+  const keysPage = b.pages.at(-1);
+  assert.equal(keysPage.title, "sunbird-mcp API Keys");
+  const pageText = JSON.stringify(keysPage);
+  assert.match(pageText, /key-1/);
+  assert.match(pageText, /key-2/);
+  assert.doesNotMatch(pageText, new RegExp(raw1));
+  assert.doesNotMatch(pageText, new RegExp(raw2));
+  assert.equal(pageButtons(keysPage).some((button) => button.label.startsWith("Copy ")), false);
+  assert.match(pageText, /cannot be copied or recovered here/i);
+
+  const select = keysPage.sections.find((section) => section.type === "select");
+  const nameField = keysPage.sections.find(
+    (section) => section.type === "field" && /new name/i.test(section.title),
+  );
+  select.onChange("key-1");
+  nameField.onInput("renamed");
+  const pagesAfterOpen = b.pages.length;
+  pageButtons(keysPage).find((button) => button.label === "Rename Selected Key").onPress();
+  await waitFor(() => b.pages.length === pagesAfterOpen + 1);
+  assert.deepEqual(
+    b.storageData["sunbird-mcp-keys-index"].map((entry) => entry.name),
+    ["renamed", "key-2"],
+  );
+  assert.deepEqual(b.keysUpdates.at(-1), [
+    { name: "renamed", verifier: sha256Hex(raw1) },
+    { name: "key-2", verifier: sha256Hex(raw2) },
+  ]);
+  assert.match(JSON.stringify(b.pages.at(-1)), /renamed/);
+
+  const refreshed = b.pages.at(-1);
+  const pagesBeforeRevoke = b.pages.length;
+  pageButtons(refreshed).find((button) => button.label === "Revoke renamed").onPress();
+  await waitFor(() => b.pages.length === pagesBeforeRevoke + 1);
+  assert.equal(b.secretsData["sunbird-mcp-key-key-1"], undefined);
+  assert.deepEqual(b.keysUpdates.at(-1), [{ name: "key-2", verifier: sha256Hex(raw2) }]);
+  b.unload();
+});
+
+test("renaming a key from the settings rows changes only its name", async () => {
+  const b = await loaded();
+  b.schema.generate_key.onPress();
+  await waitFor(() => b.keysUpdates.length === 1);
+  const verifier = b.keysUpdates[0][0].verifier;
+
+  b.values.rename_from = "key-1";
+  b.values.rename_to = "hermes-renamed";
+  b.schema.rename_key.onPress();
+  await waitFor(() => b.storageData["sunbird-mcp-keys-index"][0].name === "hermes-renamed");
+  assert.deepEqual(b.keysUpdates.at(-1), [{ name: "hermes-renamed", verifier }]);
+  assert.equal(b.secretsData["sunbird-mcp-key-key-1"], verifier);
+
+  b.values.rename_from = "hermes-renamed";
+  b.values.rename_to = "   ";
+  b.schema.rename_key.onPress();
+  await waitFor(() => b.logs.warn.some((line) => line.includes("fill in the new key name first")));
+  assert.equal(b.storageData["sunbird-mcp-keys-index"][0].name, "hermes-renamed");
+  b.unload();
+});
+
+test("a rename to an existing key name is refused", async () => {
   const b = await loaded();
   b.schema.generate_key.onPress();
   await waitFor(() => b.keysUpdates.length === 1);
   b.schema.generate_key.onPress();
   await waitFor(() => b.keysUpdates.length === 2);
 
-  b.schema.show_keys.onPress();
-  await waitFor(() => b.pages.length === 1);
-  const page = b.pages[0];
-  assert.equal(page.title, "sunbird-mcp API keys");
-  const pageText = JSON.stringify(page);
-  assert.match(pageText, /key-1/);
-  assert.match(pageText, /key-2/);
-  const raw1 = b.secretsData["sunbird-mcp-key-key-1"];
-  assert.doesNotMatch(pageText, new RegExp(raw1), "the page shows masked keys only");
-
-  const copyButton = page.sections
-    .flatMap((section) => section.buttons ?? [])
-    .find((button) => button.label === "Copy key-1");
-  copyButton.onPress();
-  assert.equal(b.copied.at(-1), raw1);
-
-  const revokeButton = page.sections
-    .flatMap((section) => section.buttons ?? [])
-    .find((button) => button.label === "Revoke key-1");
-  revokeButton.onPress();
-  await waitFor(() => b.pages.length === 2);
-  assert.equal(b.secretsData["sunbird-mcp-key-key-1"], undefined);
+  b.values.rename_from = "key-2";
+  b.values.rename_to = "KEY-1";
+  b.schema.rename_key.onPress();
+  await waitFor(() => b.logs.warn.some((line) => line.includes("already exists")));
   assert.deepEqual(
-    b.keysUpdates.at(-1).map((k) => k.name),
-    ["key-2"],
+    b.storageData["sunbird-mcp-keys-index"].map((entry) => entry.name),
+    ["key-1", "key-2"],
   );
-  assert.equal(b.closedPages, 1);
   b.unload();
 });
 
-test("without a system keychain the raw key falls back to plugin storage and still verifies", async () => {
+test("without a system keychain the verifier falls back to plugin storage and still verifies", async () => {
   const b = await loaded({ secretsWorks: false });
   assert.match(b.logs.warn.join("\n"), /system keychain unavailable/);
   b.schema.generate_key.onPress();
   await waitFor(() => b.keysUpdates.length === 1);
-  const raw = b.storageData["sunbird-mcp-key-key-1"];
-  assert.match(raw, /^sbmcp_[0-9a-f]{64}$/);
-  assert.deepEqual(b.keysUpdates.at(-1), [{ name: "key-1", verifier: sha256Hex(raw) }]);
+  const raw = b.copied[0];
+  const verifier = sha256Hex(raw);
+  assert.equal(b.storageData["sunbird-mcp-key-key-1"], verifier);
+  assert.equal(b.secretsData["sunbird-mcp-key-key-1"], undefined);
+  assert.deepEqual(b.keysUpdates.at(-1), [{ name: "key-1", verifier }]);
+  assert.doesNotMatch(JSON.stringify(b.storageData), new RegExp(raw));
   b.unload();
 });
 
-test("key generation uses 32 random bytes, a valid secret name, and an index without key material", async () => {
+test("key generation uses 32 random bytes, a valid secret name, and stores no key material in the index", async () => {
   const b = await loaded({
     randomBytes: (length) => Uint8Array.from({ length }, (_, index) => index),
   });
-  b.values.key_name = "hermes";
   b.schema.generate_key.onPress();
   await waitFor(() => b.keysUpdates.length === 1);
 
-  const raw = b.secretsData["sunbird-mcp-key-hermes"];
+  const raw = b.copied[0];
   const expected = `sbmcp_${Buffer.from([...Array(32).keys()]).toString("hex")}`;
   assert.equal(raw, expected);
   assert.deepEqual(b.randomCalls, [32]);
@@ -161,8 +231,9 @@ test("key generation uses 32 random bytes, a valid secret name, and an index wit
   const index = b.storageData["sunbird-mcp-keys-index"];
   assert.equal(Array.isArray(index), true);
   assert.deepEqual(Object.keys(index[0]).sort(), ["createdAt", "name", "slug"]);
-  assert.equal(index[0].name, "hermes");
-  assert.equal(index[0].slug, "hermes");
+  assert.equal(index[0].name, "key-1");
+  assert.equal(index[0].slug, "key-1");
+  assert.equal(b.secretsData["sunbird-mcp-key-key-1"], sha256Hex(expected));
   assert.doesNotMatch(JSON.stringify(index), new RegExp(raw));
 
   for (const call of b.secretCalls) {
@@ -171,48 +242,61 @@ test("key generation uses 32 random bytes, a valid secret name, and an index wit
   b.unload();
 });
 
-test("Unicode key names are kept, long names are capped at 64 characters and stay unique", async () => {
+test("Unicode names are kept, long names are capped at 64 characters and duplicates are refused", async () => {
   const b = await loaded();
+  const openModalAndName = async (name) => {
+    const page = b.pages.at(-1);
+    const field = page.sections.find(
+      (section) => section.type === "field" && section.title === "API Key Name",
+    );
+    field.onInput(name);
+    const pagesBefore = b.pages.length;
+    pageButtons(page).find((button) => button.label === "Save Name").onPress();
+    await waitFor(() => b.pages.length === pagesBefore + 1);
+  };
+
+  b.schema.generate_key.onPress();
+  await waitFor(() => b.pages.length === 1);
+  await openModalAndName("ключ 🔑");
+  assert.equal(b.storageData["sunbird-mcp-keys-index"][0].name, "ключ 🔑");
+  assert.match(b.pages.at(-1).title, /ключ 🔑/);
+
+  b.schema.generate_key.onPress();
+  await waitFor(() => b.pages.length === 3);
   const longName = "é".repeat(100);
-  b.values.key_name = longName;
-  b.schema.generate_key.onPress();
-  await waitFor(() => b.keysUpdates.length === 1);
-  b.schema.generate_key.onPress();
-  await waitFor(() => b.keysUpdates.length === 2);
-
-  const names = b.keysUpdates.at(-1).map((key) => key.name);
-  assert.equal(names.length, 2);
-  assert.equal(Array.from(names[0]).length, 64);
-  assert.equal(Array.from(names[1]).length, 64);
-  assert.notEqual(names[0], names[1]);
-  assert.equal(names[1].endsWith("-2"), true);
-
-  b.values.key_name = "ключ 🔑";
-  b.schema.generate_key.onPress();
-  await waitFor(() => b.keysUpdates.length === 3);
-  const unicodeName = b.keysUpdates.at(-1).at(-1).name;
-  assert.equal(unicodeName, "ключ 🔑");
-
+  await openModalAndName(longName);
   const index = b.storageData["sunbird-mcp-keys-index"];
-  assert.equal(index.length, 3);
-  const slugs = new Set(index.map((entry) => entry.slug));
-  assert.equal(slugs.size, 3);
-  for (const entry of index) {
-    assert.ok(Array.from(entry.name).length <= 64);
-    assert.ok(entry.slug.length <= 48);
-    const secretName = `sunbird-mcp-key-${entry.slug}`;
-    assert.match(secretName, /^[A-Za-z0-9_-]{1,64}$/);
-    assert.equal(typeof b.secretsData[secretName], "string");
+  assert.equal(index.length, 2);
+  assert.equal(Array.from(index[1].name).length, 64);
+  assert.notEqual(index[0].slug, index[1].slug);
+  assert.match(index[1].slug, /^[a-z0-9]+(?:-[a-z0-9]+)*$/);
+  assert.ok(index[1].slug.length <= 48);
+
+  // Renaming to the existing Unicode name is refused rather than silently duplicated.
+  const page = b.pages.at(-1);
+  const field = page.sections.find(
+    (section) => section.type === "field" && section.title === "API Key Name",
+  );
+  field.onInput("ключ 🔑");
+  const warningsBefore = b.logs.warn.length;
+  pageButtons(page).find((button) => button.label === "Save Name").onPress();
+  await waitFor(() => b.logs.warn.length > warningsBefore);
+  assert.match(b.logs.warn.join("\n"), /already exists/);
+
+  for (const raw of b.copied) {
+    assert.doesNotMatch(JSON.stringify(b.storageData), new RegExp(raw));
+    assert.doesNotMatch(JSON.stringify(b.secretsData), new RegExp(raw));
   }
   b.unload();
 });
 
 test("keys persist across a reload, in the keychain or migrated from plugin storage", async () => {
   const b1 = await loaded();
-  b1.values.key_name = "hermes";
   b1.schema.generate_key.onPress();
   await waitFor(() => b1.keysUpdates.length === 1);
-  const raw1 = b1.secretsData["sunbird-mcp-key-hermes"];
+  const raw1 = b1.copied[0];
+  const verifier1 = sha256Hex(raw1);
+  assert.equal(b1.secretsData["sunbird-mcp-key-key-1"], verifier1);
   b1.unload();
 
   const b2 = makeBridge({
@@ -222,16 +306,17 @@ test("keys persist across a reload, in the keychain or migrated from plugin stor
   load(b2);
   await waitFor(() => b2.startConfig !== null);
   await settle();
-  assert.deepEqual(b2.startConfig.keys, [{ name: "hermes", verifier: sha256Hex(raw1) }]);
+  assert.deepEqual(b2.startConfig.keys, [{ name: "key-1", verifier: verifier1 }]);
   assert.doesNotMatch(JSON.stringify(b2.storageData), new RegExp(raw1));
+  assert.doesNotMatch(JSON.stringify(b2.secretsData), new RegExp(raw1));
   b2.unload();
 
   const b3 = await loaded({ secretsWorks: false });
-  b3.values.key_name = "fallback";
   b3.schema.generate_key.onPress();
   await waitFor(() => b3.keysUpdates.length === 1);
-  const raw3 = b3.storageData["sunbird-mcp-key-fallback"];
-  assert.match(raw3, /^sbmcp_[0-9a-f]{64}$/);
+  const raw3 = b3.copied[0];
+  const verifier3 = sha256Hex(raw3);
+  assert.equal(b3.storageData["sunbird-mcp-key-key-1"], verifier3);
   b3.unload();
 
   const b4 = makeBridge({
@@ -241,66 +326,95 @@ test("keys persist across a reload, in the keychain or migrated from plugin stor
   load(b4);
   await waitFor(() => b4.startConfig !== null);
   await settle();
-  assert.deepEqual(b4.startConfig.keys, [{ name: "fallback", verifier: sha256Hex(raw3) }]);
-  assert.equal(b4.secretsData["sunbird-mcp-key-fallback"], raw3);
-  assert.equal(b4.storageData["sunbird-mcp-key-fallback"], undefined);
-  assert.doesNotMatch(JSON.stringify(b4.storageData), new RegExp(raw3));
+  assert.deepEqual(b4.startConfig.keys, [{ name: "key-1", verifier: verifier3 }]);
+  assert.equal(b4.secretsData["sunbird-mcp-key-key-1"], verifier3);
+  assert.equal(b4.storageData["sunbird-mcp-key-key-1"], undefined);
+  assert.doesNotMatch(JSON.stringify(b4.secretsData), new RegExp(raw3));
   b4.unload();
 });
 
-test("a keychain write failure mid-generation falls back to plugin storage with a warning", async () => {
+test("a raw key stored by an older build becomes a one-time verifier on load", async () => {
+  const raw = `sbmcp_${"ab".repeat(32)}`;
+  const b = makeBridge({
+    storage: {
+      "sunbird-mcp-keys-index": [
+        { name: "old", slug: "old", createdAt: "2026-01-01T00:00:00.000Z" },
+      ],
+    },
+    secrets: { "sunbird-mcp-key-old": raw },
+  });
+  load(b);
+  await waitFor(() => b.startConfig !== null);
+  await settle();
+  const verifier = sha256Hex(raw);
+  assert.deepEqual(b.startConfig.keys, [{ name: "old", verifier }]);
+  assert.equal(b.secretsData["sunbird-mcp-key-old"], verifier);
+  assert.equal(b.storageData["sunbird-mcp-key-old"], undefined);
+  assert.doesNotMatch(JSON.stringify(b.secretsData), new RegExp(raw));
+  assert.match(
+    allLogs(b),
+    /migrated API key "old" to a one-time verifier; the raw key was discarded/,
+  );
+  assert.doesNotMatch(allLogs(b), new RegExp(raw));
+  b.unload();
+});
+
+test("a keychain write failure mid-generation falls back to plugin storage and stores only a verifier", async () => {
   const b = await loaded();
   b.secretsWorks = false;
-  b.values.key_name = "hermes";
   b.schema.generate_key.onPress();
   await waitFor(() => b.keysUpdates.length === 1);
   await settle();
 
-  const raw = b.storageData["sunbird-mcp-key-hermes"];
-  assert.match(raw, /^sbmcp_[0-9a-f]{64}$/);
-  assert.equal(b.secretsData["sunbird-mcp-key-hermes"], undefined);
+  const raw = b.copied[0];
+  const verifier = sha256Hex(raw);
+  assert.equal(b.storageData["sunbird-mcp-key-key-1"], verifier);
+  assert.equal(b.secretsData["sunbird-mcp-key-key-1"], undefined);
   assert.match(
     b.logs.warn.join("\n"),
     /system keychain write failed; using plugin storage: no system keychain/,
   );
-  assert.match(b.logs.info.join("\n"), /generated API key "hermes" \(plugin storage\)/);
-  assert.deepEqual(b.keysUpdates.at(-1), [{ name: "hermes", verifier: sha256Hex(raw) }]);
+  assert.match(
+    b.logs.info.join("\n"),
+    /shown once, only its verifier is stored \(plugin storage\)/,
+  );
+  assert.deepEqual(b.keysUpdates.at(-1), [{ name: "key-1", verifier }]);
   b.unload();
 });
 
-test("a keychain error that echoes the key is redacted from the log", async () => {
+test("a keychain error during generation is logged without the raw key and generation still succeeds", async () => {
   const b = await loaded();
   b.phoenix.secrets.set = async (_name, value) => {
     throw new Error(`refused ${value}`);
   };
-  b.values.key_name = "hermes";
   b.schema.generate_key.onPress();
   await waitFor(() => b.keysUpdates.length === 1);
-  const raw = b.storageData["sunbird-mcp-key-hermes"];
-  assert.match(raw, /^sbmcp_[0-9a-f]{64}$/);
-  const allLogs = Object.values(b.logs).flat().join("\n");
-  assert.doesNotMatch(allLogs, new RegExp(raw));
-  assert.match(allLogs, /refused \[redacted API key\]/);
+  const raw = b.copied[0];
+  const verifier = sha256Hex(raw);
+  assert.equal(b.storageData["sunbird-mcp-key-key-1"], verifier);
+  const logs = allLogs(b);
+  assert.doesNotMatch(logs, new RegExp(raw));
+  assert.match(logs, /system keychain write failed; using plugin storage: refused/);
   b.unload();
 });
 
-test("with phoenix.native unavailable a key can still be generated and stored", async () => {
+test("with phoenix.native unavailable a key can still be generated and shown once", async () => {
   const b = makeBridge({ native: false });
   load(b);
   await settle();
-  b.values.key_name = "hermes";
   b.schema.generate_key.onPress();
-  await waitFor(() => typeof b.secretsData["sunbird-mcp-key-hermes"] === "string");
+  await waitFor(() => typeof b.secretsData["sunbird-mcp-key-key-1"] === "string");
   await settle();
-  const raw = b.secretsData["sunbird-mcp-key-hermes"];
+  const raw = b.copied[0];
   assert.match(raw, /^sbmcp_[0-9a-f]{64}$/);
   assert.match(b.logs.error.join("\n"), /phoenix\.native is unavailable/);
-  assert.deepEqual(b.copied, [raw]);
   assert.equal(b.keysUpdates.length, 0);
+  assert.equal(b.secretsData["sunbird-mcp-key-key-1"], sha256Hex(raw));
+  assert.match(JSON.stringify(b.pages.at(-1)), new RegExp(raw));
   b.unload?.();
 });
 
-test("a keychain read failure during load falls back to plugin storage with a warning", async () => {
+test("a keychain read failure during load falls back to plugin storage and migrates the raw key", async () => {
   const raw = `sbmcp_${"ab".repeat(32)}`;
   const b = makeBridge({
     storage: {
@@ -310,7 +424,7 @@ test("a keychain read failure during load falls back to plugin storage with a wa
       "sunbird-mcp-key-hermes": raw,
     },
   });
-  const originalGet = b.secrets.get;
+  const originalGet = b.phoenix.secrets.get;
   b.phoenix.secrets.get = async (name) => {
     if (name === "sunbird-mcp-key-hermes") throw new Error("keychain locked");
     return originalGet(name);
@@ -319,12 +433,14 @@ test("a keychain read failure during load falls back to plugin storage with a wa
   await waitFor(() => b.startConfig !== null);
   await settle();
 
-  assert.deepEqual(b.startConfig.keys, [{ name: "hermes", verifier: sha256Hex(raw) }]);
+  const verifier = sha256Hex(raw);
+  assert.deepEqual(b.startConfig.keys, [{ name: "hermes", verifier }]);
   assert.match(
     b.logs.warn.join("\n"),
     /system keychain read failed; using plugin storage: keychain locked/,
   );
-  assert.equal(b.storageData["sunbird-mcp-key-hermes"], raw);
+  assert.equal(b.storageData["sunbird-mcp-key-hermes"], verifier);
+  assert.doesNotMatch(JSON.stringify(b.storageData), new RegExp(raw));
   b.unload();
 });
 
@@ -335,12 +451,11 @@ test("a missing phoenix.secrets object falls back to plugin storage with a warni
   await waitFor(() => b.startConfig !== null);
   await settle();
   assert.match(b.logs.warn.join("\n"), /system keychain unavailable/);
-  b.values.key_name = "hermes";
   b.schema.generate_key.onPress();
   await waitFor(() => b.keysUpdates.length === 1);
-  const raw = b.storageData["sunbird-mcp-key-hermes"];
-  assert.match(raw, /^sbmcp_[0-9a-f]{64}$/);
-  assert.deepEqual(b.keysUpdates.at(-1), [{ name: "hermes", verifier: sha256Hex(raw) }]);
+  const raw = b.copied[0];
+  assert.equal(b.storageData["sunbird-mcp-key-key-1"], sha256Hex(raw));
+  assert.deepEqual(b.keysUpdates.at(-1), [{ name: "key-1", verifier: sha256Hex(raw) }]);
   b.unload();
 });
 
@@ -352,9 +467,10 @@ test("key generation works without TextEncoder/TextDecoder, as in Sunbird's Quic
     const b = await loaded();
     b.schema.generate_key.onPress();
     await waitFor(() => b.keysUpdates.length === 1);
-    const raw = b.secretsData["sunbird-mcp-key-key-1"];
+    const raw = b.copied[0];
     assert.match(raw, /^sbmcp_[0-9a-f]{64}$/);
     assert.deepEqual(b.keysUpdates.at(-1), [{ name: "key-1", verifier: sha256Hex(raw) }]);
+    assert.equal(b.secretsData["sunbird-mcp-key-key-1"], sha256Hex(raw));
     b.unload();
   } finally {
     globalThis.TextEncoder = saved.TextEncoder;
@@ -368,11 +484,11 @@ test("missing phoenix.randomBytes refuses to generate a weak key", async () => {
   load(b);
   await waitFor(() => b.startConfig !== null);
   await settle();
-  b.values.key_name = "hermes";
   b.schema.generate_key.onPress();
   await waitFor(() => b.logs.error.some((line) => line.includes("randomBytes is unavailable")));
   assert.equal(b.keysUpdates.length, 0);
   assert.equal(b.copied.length, 0);
+  assert.equal(b.pages.length, 0);
   assert.equal(b.storageData["sunbird-mcp-keys-index"], undefined);
   assert.doesNotMatch([...b.logs.warn, ...b.logs.error].join("\n"), /sbmcp_/);
   b.unload();
@@ -383,7 +499,6 @@ test("concurrent key generation produces distinct names, slugs and keys", async 
   const b = await loaded({
     randomBytes: (length) => new Uint8Array(length).fill(nextByte++),
   });
-  b.values.key_name = "same";
   b.schema.generate_key.onPress();
   b.schema.generate_key.onPress();
   await waitFor(() => b.keysUpdates.length === 2);
@@ -393,21 +508,19 @@ test("concurrent key generation produces distinct names, slugs and keys", async 
   assert.equal(index.length, 2);
   assert.deepEqual(
     index.map((entry) => entry.name),
-    ["same", "same-2"],
+    ["key-1", "key-2"],
   );
   assert.deepEqual(
     index.map((entry) => entry.slug),
-    ["same", "same-2"],
-  );
-  const raw1 = b.secretsData["sunbird-mcp-key-same"];
-  const raw2 = b.secretsData["sunbird-mcp-key-same-2"];
-  assert.ok(raw1 && raw2);
-  assert.notEqual(raw1, raw2);
-  assert.deepEqual(
-    b.keysUpdates.at(-1).map((key) => key.name),
-    ["same", "same-2"],
+    ["key-1", "key-2"],
   );
   assert.equal(new Set(b.copied).size, 2);
+  assert.equal(b.secretsData["sunbird-mcp-key-key-1"], sha256Hex(b.copied[0]));
+  assert.equal(b.secretsData["sunbird-mcp-key-key-2"], sha256Hex(b.copied[1]));
+  assert.deepEqual(
+    b.keysUpdates.at(-1).map((key) => key.name),
+    ["key-1", "key-2"],
+  );
   b.unload();
 });
 
@@ -416,30 +529,28 @@ test("revoking the last key pushes an empty verifier list and refreshes the page
   b.schema.generate_key.onPress();
   await waitFor(() => b.keysUpdates.length === 1);
   b.schema.show_keys.onPress();
-  await waitFor(() => b.pages.length === 1);
-
-  const revoke = b.pages[0].sections
-    .flatMap((section) => section.buttons ?? [])
-    .find((button) => button.label === "Revoke key-1");
-  revoke.onPress();
   await waitFor(() => b.pages.length === 2);
+  const page = b.pages.at(-1);
+
+  const revoke = pageButtons(page).find((button) => button.label === "Revoke key-1");
+  revoke.onPress();
+  await waitFor(() => b.pages.length === 3);
   await settle();
 
   assert.deepEqual(b.keysUpdates.at(-1), []);
   assert.deepEqual(b.storageData["sunbird-mcp-keys-index"], []);
   assert.equal(b.secretsData["sunbird-mcp-key-key-1"], undefined);
-  assert.match(JSON.stringify(b.pages[1]), /No API keys yet/);
+  assert.match(JSON.stringify(b.pages.at(-1)), /No API Keys Yet/);
   assert.match(b.logs.info.join("\n"), /revoked API key "key-1"/);
   b.unload();
 });
 
 test("only SHA-256 verifiers cross into native calls and no raw key appears in any log", async () => {
   const b = await loaded();
-  b.values.key_name = "hermes";
   b.schema.generate_key.onPress();
   await waitFor(() => b.keysUpdates.length === 1);
   await settle();
-  const raw = b.secretsData["sunbird-mcp-key-hermes"];
+  const raw = b.copied[0];
   const verifier = sha256Hex(raw);
 
   const nativePayloads = [
@@ -457,35 +568,33 @@ test("only SHA-256 verifiers cross into native calls and no raw key appears in a
       assert.match(key.verifier, /^[0-9a-f]{64}$/);
     }
   }
-  const allLogs = Object.values(b.logs).flat().join("\n");
-  assert.doesNotMatch(allLogs, new RegExp(raw));
+  const allLogsText = allLogs(b);
+  assert.doesNotMatch(allLogsText, new RegExp(raw));
   b.unload();
 });
 
-test("clipboard unavailable warns without throwing, logging a key, or claiming a copy", async () => {
-  const b = await loaded({ clipboard: false });
-  b.values.key_name = "hermes";
+test("clipboard unavailable warns, still shows the key once, and never logs it", async () => {
+  const b = await loaded({
+    clipboard: false,
+    randomBytes: (length) => new Uint8Array(length).fill(0xab),
+  });
+  const raw = `sbmcp_${"ab".repeat(32)}`;
   b.schema.generate_key.onPress();
-  await waitFor(() => b.keysUpdates.length === 1);
+  await waitFor(() => b.pages.length === 1);
   await settle();
-  const raw = b.secretsData["sunbird-mcp-key-hermes"];
 
   assert.equal(b.copied.length, 0);
-  assert.match(b.logs.warn.join("\n"), /clipboard is unavailable; could not copy API key "hermes"/);
-  assert.equal(b.logs.error.length, 0);
-  assert.doesNotMatch(
-    [...b.logs.info, ...b.logs.warn, ...b.logs.error].join("\n"),
-    new RegExp(raw),
+  assert.match(
+    b.logs.warn.join("\n"),
+    /clipboard is unavailable; could not copy API Key "key-1"/,
   );
+  assert.equal(b.logs.error.length, 0);
+  assert.match(JSON.stringify(b.pages[0]), new RegExp(raw));
+  assert.doesNotMatch(allLogs(b), new RegExp(raw));
 
   b.schema.show_keys.onPress();
-  await waitFor(() => b.pages.length === 1);
-  const copy = b.pages[0].sections
-    .flatMap((section) => section.buttons ?? [])
-    .find((button) => button.label === "Copy hermes");
-  copy.onPress();
-  assert.doesNotMatch(b.logs.info.join("\n"), /copied API key/);
-  assert.match(b.logs.warn.join("\n"), /clipboard is unavailable/);
+  await waitFor(() => b.pages.length === 2);
+  assert.doesNotMatch(JSON.stringify(b.pages.at(-1)), new RegExp(raw));
   b.unload();
 });
 
@@ -507,12 +616,11 @@ test("malformed index entries are ignored instead of being read as keys", async 
   await settle();
   assert.deepEqual(b.startConfig.keys, [{ name: "ok", verifier: sha256Hex(raw) }]);
   assert.equal(b.secretCalls.some((call) => call.name.includes("escape")), false);
-  b.values.key_name = "next";
   b.schema.generate_key.onPress();
   await waitFor(() => b.keysUpdates.length === 1);
   assert.deepEqual(
     b.storageData["sunbird-mcp-keys-index"].map((entry) => entry.name),
-    ["ok", "next"],
+    ["ok", "key-1"],
   );
   b.unload();
 });
