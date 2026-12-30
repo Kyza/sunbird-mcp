@@ -39,18 +39,8 @@ test("the artifact is one file with the manifest banner and the baked native ide
 
 test("the settings are key generation, listing, renaming and bridge restart, with no switches or password policy", async () => {
   const b = await loaded();
-  assert.deepEqual(Object.keys(b.schema), [
-    "generate_key",
-    "show_keys",
-    "rename_from",
-    "rename_to",
-    "rename_key",
-    "restart_bridge",
-  ]);
-  for (const key of ["rename_from", "rename_to"]) {
-    assert.equal(b.schema[key].type, "text");
-  }
-  for (const key of ["generate_key", "show_keys", "rename_key", "restart_bridge"]) {
+  assert.deepEqual(Object.keys(b.schema), ["generate_key", "show_keys", "restart_bridge"]);
+  for (const key of ["generate_key", "show_keys", "restart_bridge"]) {
     assert.equal(b.schema[key].type, "button");
     assert.equal(typeof b.schema[key].onPress, "function");
   }
@@ -59,6 +49,9 @@ test("the settings are key generation, listing, renaming and bridge restart, wit
   assert.equal(b.schema.restart_bridge.title, "Restart Bridge");
   assert.equal(Object.values(b.schema).filter((setting) => setting.type === "switch").length, 0);
   assert.equal(b.schema.key_name, undefined);
+  assert.equal(b.schema.rename_from, undefined);
+  assert.equal(b.schema.rename_to, undefined);
+  assert.equal(b.schema.rename_key, undefined);
   assert.equal(b.schema.password, undefined);
   assert.equal(b.schema.secret, undefined);
   assert.equal(b.schema.unlock, undefined);
@@ -163,37 +156,55 @@ test("the keys page never shows a key again, but can rename and revoke keys", as
   b.unload();
 });
 
-test("renaming a key from the settings rows changes only its name", async () => {
+test("workflow panels stack: closing the naming panel goes back to the API keys panel", async () => {
   const b = await loaded();
   b.schema.generate_key.onPress();
-  await waitFor(() => b.keysUpdates.length === 1);
-  const verifier = b.keysUpdates[0][0].verifier;
+  await waitFor(() => b.pages.length === 1);
+  assert.equal(b.openPanels.length, 1);
+  assert.match(b.openPanels[0].title, /Shown Once/);
 
-  b.values.rename_from = "key-1";
-  b.values.rename_to = "hermes-renamed";
-  b.schema.rename_key.onPress();
-  await waitFor(() => b.storageData["sunbird-mcp-keys-index"][0].name === "hermes-renamed");
-  assert.deepEqual(b.keysUpdates.at(-1), [{ name: "hermes-renamed", verifier }]);
-  assert.equal(b.secretsData["sunbird-mcp-key-key-1"], verifier);
+  // Done closes the naming panel (returning to settings, which is under it).
+  pageButtons(b.pages.at(-1)).find((button) => button.label === "Done").onPress();
+  assert.equal(b.openPanels.length, 0);
 
-  b.values.rename_from = "hermes-renamed";
-  b.values.rename_to = "   ";
-  b.schema.rename_key.onPress();
-  await waitFor(() => b.logs.warn.some((line) => line.includes("fill in the new key name first")));
-  assert.equal(b.storageData["sunbird-mcp-keys-index"][0].name, "hermes-renamed");
+  // Show API Keys opens the keys panel.
+  b.schema.show_keys.onPress();
+  await waitFor(() => b.openPanels.length === 1);
+  const keysPanel = b.openPanels[0];
+  assert.equal(keysPanel.title, "sunbird-mcp API Keys");
+
+  // Generate from the keys panel opens the naming panel on top; the keys panel stays open.
+  pageButtons(b.pages.at(-1)).find((button) => button.label === "Generate API Key").onPress();
+  await waitFor(() => b.openPanels.length === 2);
+  assert.equal(b.openPanels[0], keysPanel);
+  assert.match(b.openPanels[1].title, /Shown Once/);
+
+  // Closing the naming panel returns to the still-open keys panel.
+  pageButtons(b.pages.at(-1)).find((button) => button.label === "Done").onPress();
+  assert.equal(b.openPanels.length, 1);
+  assert.equal(b.openPanels[0], keysPanel);
   b.unload();
 });
 
-test("a rename to an existing key name is refused", async () => {
+test("a rename to an existing key name is refused on the API keys panel", async () => {
   const b = await loaded();
   b.schema.generate_key.onPress();
   await waitFor(() => b.keysUpdates.length === 1);
+  pageButtons(b.pages.at(-1)).find((button) => button.label === "Done").onPress();
   b.schema.generate_key.onPress();
   await waitFor(() => b.keysUpdates.length === 2);
+  pageButtons(b.pages.at(-1)).find((button) => button.label === "Done").onPress();
 
-  b.values.rename_from = "key-2";
-  b.values.rename_to = "KEY-1";
-  b.schema.rename_key.onPress();
+  b.schema.show_keys.onPress();
+  await waitFor(() => b.openPanels.length === 1);
+  const keysPage = b.pages.at(-1);
+  const select = keysPage.sections.find((section) => section.type === "select");
+  const nameField = keysPage.sections.find(
+    (section) => section.type === "field" && /new name/i.test(section.title),
+  );
+  select.onChange("key-2");
+  nameField.onInput("KEY-1");
+  pageButtons(keysPage).find((button) => button.label === "Rename Selected Key").onPress();
   await waitFor(() => b.logs.warn.some((line) => line.includes("already exists")));
   assert.deepEqual(
     b.storageData["sunbird-mcp-keys-index"].map((entry) => entry.name),

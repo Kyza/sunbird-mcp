@@ -1,5 +1,7 @@
-// Sunbird settings rows: generate, show, rename and revoke API keys, and restart the native bridge.
-// A raw key is shown exactly once, when it is generated; only its verifier is stored afterwards.
+// Sunbird settings rows: generate/show API keys and allow workflows: key generation, renaming and
+// revocation happen inside stacked floating panels (or openPage where floating panels are absent),
+// so closing a workflow returns to the previous modal. A raw key is shown exactly once, when it is
+// generated; only its SHA-256 verifier is stored afterwards.
 import { bridgeStatus, restartBridge } from "./bridge";
 import {
   errorText,
@@ -13,19 +15,50 @@ import {
   type GeneratedKey,
 } from "./keys";
 
-let openPage: Phoenix.PageHandle | null = null;
+type ModalOptions = { title: string; sections: Phoenix.PageSection[] };
+type ModalHandle = Phoenix.FloatingPanelHandle | Phoenix.PageHandle;
+
+let keysPanel: ModalHandle | null = null;
+let namingPanel: ModalHandle | null = null;
 let renameTarget: string | null = null;
 let renameTo = "";
+let panelOffset = 0;
 
-function closePage(): void {
-  if (openPage) {
-    try {
-      openPage.close();
-    } catch {
-      // the page may already be closed by the user
-    }
-    openPage = null;
+function isMobile(): boolean {
+  return phoenix.platform === "android" || phoenix.platform === "ios";
+}
+
+function openModal(options: ModalOptions): ModalHandle {
+  if (typeof phoenix.ui.showFloatingPanel === "function" && !isMobile()) {
+    const offset = (panelOffset++ % 6) * 22;
+    return phoenix.ui.showFloatingPanel({
+      title: options.title,
+      sections: options.sections,
+      x: 24 + offset,
+      y: 80 + offset,
+      width: 520,
+      dismissOnOutsidePress: false,
+    });
   }
+  return phoenix.ui.openPage({ title: options.title, sections: options.sections });
+}
+
+function updateModal(handle: ModalHandle | null, options: ModalOptions): ModalHandle {
+  if (handle) {
+    const updatable = handle as { update?: (next: ModalOptions) => boolean };
+    if (typeof updatable.update === "function" && updatable.update(options)) {
+      return handle;
+    }
+    handle.close();
+  }
+  return openModal(options);
+}
+
+function updateExistingModal(handle: ModalHandle | null, options: ModalOptions): ModalHandle | null {
+  if (handle === null) return null;
+  const updatable = handle as { update?: (next: ModalOptions) => boolean };
+  if (typeof updatable.update !== "function") return handle;
+  return updatable.update(options) ? handle : null;
 }
 
 function copyText(text: string, what: string): boolean {
@@ -42,73 +75,75 @@ function copyText(text: string, what: string): boolean {
   return false;
 }
 
+function namingOptions(record: GeneratedKey): ModalOptions {
+  let pendingName = record.name;
+  return {
+    title: `API Key "${record.name}" (Shown Once)`,
+    sections: [
+      {
+        type: "notice",
+        variant: "danger",
+        title: "Copy This API Key Now",
+        text: `This Is The Only Time API Key "${record.name}" Will Be Shown. The Plugin Stores Only Its SHA-256 Verifier, So The Key Cannot Be Recovered Later.`,
+      },
+      { type: "code", title: record.name, text: record.key },
+      {
+        type: "field",
+        title: "API Key Name",
+        description: "Type A Name For This Key, Then Press Save Name.",
+        value: record.name,
+        onInput: (text: string) => {
+          pendingName = text;
+        },
+      },
+      {
+        type: "buttons",
+        buttons: [
+          {
+            label: "Save Name",
+            primary: true,
+            onPress: () => {
+              void saveGeneratedName(record, pendingName);
+            },
+          },
+          {
+            label: "Copy API Key Again",
+            onPress: () => {
+              if (copyText(record.key, `API Key "${record.name}"`)) {
+                phoenix.log.info(`sunbird-mcp: copied API key "${record.name}" to the clipboard`);
+              }
+            },
+          },
+          {
+            label: "Done",
+            onPress: () => {
+              try {
+                namingPanel?.close();
+              } catch {
+                // the panel may already be closed by the user
+              }
+              namingPanel = null;
+            },
+          },
+        ],
+      },
+    ],
+  };
+}
+
+function openOneTimeKeyPage(record: GeneratedKey): void {
+  namingPanel = updateModal(namingPanel, namingOptions(record));
+}
+
 async function saveGeneratedName(record: GeneratedKey, requested: string): Promise<void> {
   try {
     const renamed = await renameKey(record.slug, requested);
     phoenix.log.info(`sunbird-mcp: named API key "${renamed.name}"`);
+    refreshKeysPage();
     openOneTimeKeyPage({ ...record, name: renamed.name });
   } catch (err) {
     phoenix.log.warn(
       `sunbird-mcp: could not save the API key name: ${redactSecrets(errorText(err))}`,
-    );
-  }
-}
-
-function openOneTimeKeyPage(record: GeneratedKey): void {
-  closePage();
-  let pendingName = record.name;
-  const sections: Phoenix.PageSection[] = [
-    {
-      type: "notice",
-      variant: "danger",
-      title: "Copy This API Key Now",
-      text: `This Is The Only Time API Key "${record.name}" Will Be Shown. The Plugin Stores Only Its SHA-256 Verifier, So The Key Cannot Be Recovered Later.`,
-    },
-    { type: "code", title: record.name, text: record.key },
-    {
-      type: "field",
-      title: "API Key Name",
-      description: "Type A Name For This Key, Then Press Save Name.",
-      value: record.name,
-      onInput: (text: string) => {
-        pendingName = text;
-      },
-    },
-    {
-      type: "buttons",
-      buttons: [
-        {
-          label: "Save Name",
-          primary: true,
-          onPress: () => {
-            void saveGeneratedName(record, pendingName);
-          },
-        },
-        {
-          label: "Copy API Key Again",
-          onPress: () => {
-            if (copyText(record.key, `API Key "${record.name}"`)) {
-              phoenix.log.info(`sunbird-mcp: copied API key "${record.name}" to the clipboard`);
-            }
-          },
-        },
-        {
-          label: "Done",
-          onPress: () => {
-            closePage();
-          },
-        },
-      ],
-    },
-  ];
-  try {
-    openPage = phoenix.ui.openPage({
-      title: `API Key "${record.name}" (Shown Once)`,
-      sections,
-    });
-  } catch (err) {
-    phoenix.log.warn(
-      `sunbird-mcp: could not open the one-time API key page: ${redactSecrets(errorText(err))}`,
     );
   }
 }
@@ -123,6 +158,7 @@ async function generateAndShow(): Promise<void> {
     if (copyText(record.key, `API Key "${record.name}"`)) {
       phoenix.log.info(`sunbird-mcp: copied API key "${record.name}" to the clipboard`);
     }
+    refreshKeysPage();
     openOneTimeKeyPage(record);
   } catch (err) {
     phoenix.log.error(
@@ -137,7 +173,7 @@ async function revokeFromPage(slug: string): Promise<void> {
     if (name !== null) {
       phoenix.log.info(`sunbird-mcp: revoked API key "${name}"`);
     }
-    await openKeysPage();
+    refreshKeysPage();
   } catch (err) {
     phoenix.log.error(
       `sunbird-mcp: could not revoke the API key: ${redactSecrets(errorText(err))}`,
@@ -151,7 +187,7 @@ async function renameFromPage(): Promise<void> {
     if (renameTo.trim() === "") throw new Error("type the new name first");
     const renamed = await renameKey(renameTarget, renameTo);
     phoenix.log.info(`sunbird-mcp: renamed API key to "${renamed.name}"`);
-    await openKeysPage();
+    refreshKeysPage();
   } catch (err) {
     phoenix.log.warn(
       `sunbird-mcp: could not rename the API key: ${redactSecrets(errorText(err))}`,
@@ -159,111 +195,104 @@ async function renameFromPage(): Promise<void> {
   }
 }
 
-async function renameFromSettings(): Promise<void> {
-  try {
-    const target = String(settings.rename_from ?? "").trim();
-    const next = String(settings.rename_to ?? "").trim();
-    if (!target) throw new Error("fill in the current key name first");
-    if (!next) throw new Error("fill in the new key name first");
-    const renamed = await renameKey(target, next);
-    phoenix.log.info(`sunbird-mcp: renamed API key "${target}" to "${renamed.name}"`);
-  } catch (err) {
-    phoenix.log.warn(
-      `sunbird-mcp: could not rename the API key: ${redactSecrets(errorText(err))}`,
-    );
+function keysOptions(): ModalOptions {
+  const keys = listKeys();
+  const status = bridgeStatus();
+  renameTarget = keys[0]?.slug ?? null;
+  renameTo = "";
+  const sections: Phoenix.PageSection[] = [
+    {
+      type: "code",
+      title: "Bridge Status",
+      text: `${
+        status.running
+          ? `Running On http://127.0.0.1:${status.port}/mcp`
+          : "Not Running (Check Sunbird's Log For The Native Bridge Error)"
+      }\nAPI Keys: ${keys.length} (${keyringInUse() ? "System Keychain" : "Plugin Storage"})\nAPI Keys Are Shown Only Once, When Generated. They Cannot Be Copied Or Recovered Here.`,
+    },
+  ];
+  if (keys.length === 0) {
+    sections.push({
+      type: "text",
+      title: "API Keys",
+      text: "No API Keys Yet. Generate One Below.",
+    });
   }
+  for (const record of keys) {
+    sections.push({
+      type: "code",
+      title: record.name,
+      text: `Created ${record.createdAt}\nVerifier ${record.verifier.slice(0, 16)}…`,
+    });
+    sections.push({
+      type: "buttons",
+      buttons: [
+        {
+          label: `Revoke ${record.name}`,
+          danger: true,
+          onPress: () => {
+            void revokeFromPage(record.slug);
+          },
+        },
+      ],
+    });
+  }
+  if (keys.length > 0) {
+    sections.push({
+      type: "select",
+      title: "Rename API Key: Which One?",
+      description: "Pick A Key, Type Its New Name Below, Then Press Rename.",
+      options: keys.map((record) => ({ label: record.name, value: record.slug })),
+      value: keys[0].slug,
+      onChange: (value: string) => {
+        renameTarget = value;
+      },
+    });
+    sections.push({
+      type: "field",
+      title: "Rename API Key: New Name",
+      description: "Renaming Changes Only The Label. The Key Itself And Its Verifier Stay The Same.",
+      value: "",
+      onInput: (text: string) => {
+        renameTo = text;
+      },
+    });
+    sections.push({
+      type: "buttons",
+      buttons: [
+        {
+          label: "Rename Selected Key",
+          primary: true,
+          onPress: () => {
+            void renameFromPage();
+          },
+        },
+      ],
+    });
+  }
+  sections.push({
+    type: "buttons",
+    buttons: [
+      {
+        label: "Generate API Key",
+        onPress: () => {
+          void generateAndShow();
+        },
+      },
+    ],
+  });
+  return { title: "sunbird-mcp API Keys", sections };
+}
+
+function refreshKeysPage(): void {
+  if (keysPanel === null) return;
+  keysPanel = updateExistingModal(keysPanel, keysOptions());
 }
 
 export async function openKeysPage(): Promise<void> {
   try {
     await loadKeys();
-    closePage();
-    const keys = listKeys();
-    const status = bridgeStatus();
-    renameTarget = keys[0]?.slug ?? null;
-    renameTo = "";
-    const sections: Phoenix.PageSection[] = [
-      {
-        type: "code",
-        title: "Bridge Status",
-        text: `${
-          status.running
-            ? `Running On http://127.0.0.1:${status.port}/mcp`
-            : "Not Running (Check Sunbird's Log For The Native Bridge Error)"
-        }\nAPI Keys: ${keys.length} (${keyringInUse() ? "System Keychain" : "Plugin Storage"})\nAPI Keys Are Shown Only Once, When Generated. They Cannot Be Copied Or Recovered Here.`,
-      },
-    ];
-    if (keys.length === 0) {
-      sections.push({
-        type: "text",
-        title: "API Keys",
-        text: "No API Keys Yet. Generate One From The Settings Button Or The Button Below.",
-      });
-    }
-    for (const record of keys) {
-      sections.push({
-        type: "code",
-        title: record.name,
-        text: `Created ${record.createdAt}\nVerifier ${record.verifier.slice(0, 16)}…`,
-      });
-      sections.push({
-        type: "buttons",
-        buttons: [
-          {
-            label: `Revoke ${record.name}`,
-            danger: true,
-            onPress: () => {
-              void revokeFromPage(record.slug);
-            },
-          },
-        ],
-      });
-    }
-    if (keys.length > 0) {
-      sections.push({
-        type: "select",
-        title: "Rename API Key: Which One?",
-        description: "Pick A Key, Type Its New Name Below, Then Press Rename.",
-        options: keys.map((record) => ({ label: record.name, value: record.slug })),
-        value: keys[0].slug,
-        onChange: (value: string) => {
-          renameTarget = value;
-        },
-      });
-      sections.push({
-        type: "field",
-        title: "Rename API Key: New Name",
-        description: "Renaming Changes Only The Label. The Key Itself And Its Verifier Stay The Same.",
-        value: "",
-        onInput: (text: string) => {
-          renameTo = text;
-        },
-      });
-      sections.push({
-        type: "buttons",
-        buttons: [
-          {
-            label: "Rename Selected Key",
-            primary: true,
-            onPress: () => {
-              void renameFromPage();
-            },
-          },
-        ],
-      });
-    }
-    sections.push({
-      type: "buttons",
-      buttons: [
-        {
-          label: "Generate API Key",
-          onPress: () => {
-            void generateAndShow();
-          },
-        },
-      ],
-    });
-    openPage = phoenix.ui.openPage({ title: "sunbird-mcp API Keys", sections });
+    keysPanel = updateModal(keysPanel, keysOptions());
   } catch (err) {
     phoenix.log.error(
       `sunbird-mcp: could not open the API key page: ${redactSecrets(errorText(err))}`,
@@ -285,29 +314,9 @@ export const settings = phoenix.settings.define({
     type: "button",
     title: "Show API Keys",
     description:
-      "List Key Names With Rename And Revoke Controls And Show The Bridge Status. Keys Cannot Be Shown Or Copied Again.",
+      "Open The API Keys Modal To Generate, Rename Or Revoke Keys And Show The Bridge Status. Keys Cannot Be Shown Or Copied Again.",
     onPress: () => {
       void openKeysPage();
-    },
-  },
-  rename_from: {
-    type: "text",
-    title: "Rename API Key: Current Name",
-    description: "The Existing Key Name, Or Its Slug.",
-    default: "",
-  },
-  rename_to: {
-    type: "text",
-    title: "Rename API Key: New Name",
-    description: "The New Name. It Must Not Already Be Used By Another Key.",
-    default: "",
-  },
-  rename_key: {
-    type: "button",
-    title: "Rename API Key",
-    description: "Rename The Key Named In The Two Rows Above. The Key Itself Is Unchanged.",
-    onPress: () => {
-      void renameFromSettings();
     },
   },
   restart_bridge: {

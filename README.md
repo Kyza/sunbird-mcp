@@ -83,10 +83,13 @@ Every MCP request must send `Authorization: Bearer <key>`.
   close that dialog and it cannot be shown or recovered again.
 - The raw key is never written to disk. Only its SHA-256 verifier is persisted — in
   `phoenix.secrets` when the system keychain is available, otherwise in `phoenix.storage` with a
-  warning. Renaming a key is allowed at any time (in the naming dialog, on the **Show API Keys**
-  page, or through the Rename API Key settings rows) and never changes the key or its verifier.
+  warning. Renaming a key is allowed at any time inside the **Show API Keys** modal (or in the
+  one-time naming dialog) and never changes the key or its verifier.
 - **Show API Keys** lists each key's name, creation time and verifier prefix, with **Rename** and
   **Revoke** controls. It never shows or copies a raw key.
+- The workflows are stacked floating panels on desktop: Settings → **Show API Keys** → **Generate
+  API Key** opens the naming panel on top; closing it returns to the API Keys panel, and closing
+  that returns to the Settings modal.
 - The native bridge only ever receives SHA-256 verifiers (`{name, verifier}`), never the raw keys.
   It refuses a missing/wrong key with HTTP `401` and `WWW-Authenticate: Bearer`.
 - Revoking a key updates the bridge immediately. With no keys, every MCP request is refused.

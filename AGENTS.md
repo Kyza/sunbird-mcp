@@ -47,8 +47,9 @@ A Rust workspace (`bridge`) plus a TypeScript plugin:
 - `plugin/src/ops.ts`: executes `call` (dot-path into `phoenix`, byte-marker decoding,
   FetchResponse handling, value encoding) and `eval`.
 - `plugin/src/bytes.ts`: base64/hex/UTF-8 helpers, `decodeByteMarkers`, `encodeValue`, `jsonSafe`.
-- `plugin/src/settings.ts`: settings rows (Generate API key, Show API keys, Rename API key, Restart
-  bridge), the one-time naming dialog, and the API key page.
+- `plugin/src/settings.ts`: settings rows (Generate API Key, Show API Keys, Restart Bridge),
+  the stacked floating-panel workflows (the one-time naming panel and the API Keys panel with
+  rename/revoke controls), and `openPage` fallback on mobile.
 - `plugin/src/phoenix.d.ts`: references `reference/phoenix.d.ts` (Sunbird v0.8.9 types).
 - `plugin/test/fake.mjs` and `plugin/test/plugin.test.mjs`: the bundle run as
   `Function("phoenix", source)` against a fake `phoenix` (including a fake native bridge).
@@ -150,6 +151,10 @@ Write code for the engineer who has to change it next.
   `sunbird_mcp_set_keys`). Never pass raw keys to native code or store them.
 - UI labels, titles, descriptions and buttons use real title case (every word
   capitalized) with complete punctuation.
+- Workflow panels stack (`showFloatingPanel` on desktop; `openPage` fallback):
+  closing the naming panel returns to the API Keys panel, and closing that
+  returns to Settings. Do not put workflow text fields or rename controls in
+  the main settings rows.
 - The Op loop is the only way in: poll `sunbird_mcp_next`, execute, post
   `sunbird_mcp_result`. Use `phoenix.sleep(20)` between empty polls; there are
   no JS timers.

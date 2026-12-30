@@ -46,6 +46,7 @@ export function makeBridge(options = {}) {
     copied: [],
     toasts: [],
     pages: [],
+    openPanels: [],
     closedPages: 0,
     http: [],
     fetchCalls: [],
@@ -280,6 +281,25 @@ export function makeBridge(options = {}) {
             b.closedPages += 1;
           },
         };
+      },
+      showFloatingPanel: (options) => {
+        b.pages.push(options);
+        const panel = {
+          title: options.title,
+          update(next) {
+            b.pages.push(next);
+            panel.title = next.title;
+            return true;
+          },
+          close() {
+            b.closedPages += 1;
+            const index = b.openPanels.indexOf(panel);
+            if (index >= 0) b.openPanels.splice(index, 1);
+            return true;
+          },
+        };
+        b.openPanels.push(panel);
+        return panel;
       },
     },
     discord: {
