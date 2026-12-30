@@ -157,7 +157,7 @@ pub fn all() -> Vec<Tool> {
         ),
         Tool::new(
             "ui",
-            "Calls the raw phoenix.ui methods that read or drive the view tree: root(); node(id); find(match); findDown(root, match, maxDepth?); dispatch(node, event, payload?); patchProps(match, patch, options?); update(node, props); tree(from?, depth?) (MCP helper built from root/node). UI chrome methods (buttons, menus, pages, panels, notifications) are not mirrored; use eval for them.",
+            "Calls the raw phoenix.ui methods that read or drive the view tree: root(); node(id); find(match); findDown(root, match, maxDepth?); dispatch(node, event, payload?); patchProps(match, patch, options?); update(node, props); tree(from?, depth?) (MCP helper built from root/node, depth defaults to 4 and is capped at 10). UI chrome methods (buttons, menus, pages, panels, notifications, clipboard/toasts, and all registration/event hooks) are not mirrored; use eval for them.",
             schema(
                 json!({
                     "method": method_prop(&UI_METHODS),
@@ -168,7 +168,8 @@ pub fn all() -> Vec<Tool> {
                     "node": number_prop("Node id (dispatch, update)"),
                     "event": string_prop("Event name (dispatch)"),
                     "payload": any_prop("Event payload object (dispatch)"),
-                    "patch": any_prop("Props patch object (patchProps, update)"),
+                    "patch": any_prop("Props patch object, including addOn (patchProps)"),
+                    "props": any_prop("Props object to hold on the node (update)"),
                     "options": any_prop("PropPatchOptions (patchProps)"),
                     "from": number_prop("Start node id (tree)"),
                     "depth": number_prop("Maximum depth (tree)"),
@@ -193,7 +194,7 @@ pub fn all() -> Vec<Tool> {
         ),
         Tool::new(
             "gateway",
-            "Calls phoenix.gateway.dispatch(sig, payload) and phoenix.gateway.enqueue(sig, payload). Callback hooks (on/hook/onSend) are eval-only.",
+            "Calls phoenix.dispatch(sig, payload) and phoenix.enqueue(sig, payload). phoenix.gateway only holds hook points and onSend, and phoenix.on/hook are callbacks, so they are eval-only.",
             schema(
                 json!({
                     "method": method_prop(&GATEWAY_METHODS),
@@ -333,7 +334,7 @@ pub fn all() -> Vec<Tool> {
         ),
         Tool::new(
             "phoenix",
-            "Calls top-level phoenix values: platform(); here(); randomBytes(length); sleep(ms).",
+            "Calls top-level phoenix members: platform (value, not a function); here(); randomBytes(length); sleep(ms).",
             schema(
                 json!({
                     "method": method_prop(&PHOENIX_METHODS),
@@ -407,6 +408,24 @@ fn optional_number(args: &Map<String, Value>, key: &str) -> Result<Option<Value>
     }
 }
 
+fn non_negative_integer(args: &Map<String, Value>, key: &str) -> Result<u64, String> {
+    let value = required(args, key)?;
+    let invalid = || format!("argument {key} must be a non-negative integer");
+    match value {
+        Value::Number(number) => number
+            .as_u64()
+            .or_else(|| {
+                number
+                    .as_f64()
+                    .filter(|float| float.is_finite() && float.fract() == 0.0 && *float >= 0.0)
+                    .map(|float| float as u64)
+            })
+            .ok_or_else(invalid),
+        Value::String(text) => text.parse::<u64>().map_err(|_| invalid()),
+        _ => Err(invalid()),
+    }
+}
+
 fn unknown_method(namespace: &str, method: &str, methods: &[&str]) -> String {
     format!(
         "unknown {namespace} method: {method}; expected one of: {}",
@@ -416,6 +435,12 @@ fn unknown_method(namespace: &str, method: &str, methods: &[&str]) -> String {
 
 fn bytes_value(base64: &str) -> Value {
     json!({"$bytes_base64": base64})
+}
+
+fn is_bytes_marker(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.len() == 1 && object.get("$bytes_base64").is_some_and(Value::is_string)
+    })
 }
 
 fn body_arg(args: &Map<String, Value>) -> Result<Option<Value>, String> {
@@ -496,8 +521,27 @@ fn discord_op(args: &Map<String, Value>) -> Result<OpSpec, String> {
     match name {
         "authorize" => {
             let options = required(args, "options")?;
-            if !options.is_object() {
+            let Some(object) = options.as_object() else {
                 return Err("argument options must be an object".into());
+            };
+            for key in ["clientId", "redirectUri"] {
+                if !object.get(key).is_some_and(Value::is_string) {
+                    return Err(format!("argument options.{key} must be a string"));
+                }
+            }
+            if let Some(scopes) = object.get("scopes") {
+                if !scopes.is_array()
+                    || !scopes
+                        .as_array()
+                        .is_some_and(|values| values.iter().all(Value::is_string))
+                {
+                    return Err("argument options.scopes must be an array of strings".into());
+                }
+            }
+            if let Some(response_type) = object.get("responseType") {
+                if !response_type.is_string() {
+                    return Err("argument options.responseType must be a string".into());
+                }
             }
             Ok(call_op(
                 "discord.authorize",
@@ -591,6 +635,9 @@ fn ui_op(args: &Map<String, Value>) -> Result<OpSpec, String> {
             let mut positional = vec![node, json!(event)];
             if let Some(payload) = args.get("payload") {
                 if !payload.is_null() {
+                    if !payload.is_object() {
+                        return Err("argument payload must be an object".into());
+                    }
                     positional.push(payload.clone());
                 }
             }
@@ -605,6 +652,9 @@ fn ui_op(args: &Map<String, Value>) -> Result<OpSpec, String> {
             let mut positional = vec![matcher, patch];
             if let Some(options) = args.get("options") {
                 if !options.is_null() {
+                    if !options.is_object() {
+                        return Err("argument options must be an object".into());
+                    }
                     positional.push(options.clone());
                 }
             }
@@ -612,9 +662,9 @@ fn ui_op(args: &Map<String, Value>) -> Result<OpSpec, String> {
         }
         "update" => {
             let node = required_number(args, "node")?;
-            let props = required(args, "patch")?.clone();
+            let props = required(args, "props")?.clone();
             if !props.is_object() {
-                return Err("argument patch must be an object".into());
+                return Err("argument props must be an object".into());
             }
             Ok(call_op("ui.update", vec![node, props], CALL_TIMEOUT, None))
         }
@@ -680,12 +730,7 @@ fn gateway_op(args: &Map<String, Value>) -> Result<OpSpec, String> {
     if !payload.is_object() {
         return Err("argument payload must be an object".into());
     }
-    Ok(call_op(
-        &format!("gateway.{name}"),
-        vec![json!(sig), payload],
-        CALL_TIMEOUT,
-        None,
-    ))
+    Ok(call_op(name, vec![json!(sig), payload], CALL_TIMEOUT, None))
 }
 
 fn commands_op(args: &Map<String, Value>) -> Result<OpSpec, String> {
@@ -854,9 +899,7 @@ fn files_op(args: &Map<String, Value>) -> Result<OpSpec, String> {
         "saveAs" => {
             let suggested = required_string(args, "suggested")?;
             let data = required(args, "data")?.clone();
-            let valid =
-                data.is_string() || data.get("$bytes_base64").and_then(Value::as_str).is_some();
-            if !valid {
+            if !data.is_string() && !is_bytes_marker(&data) {
                 return Err(
                     "argument data must be a string or {\"$bytes_base64\": \"...\"}".into(),
                 );
@@ -915,7 +958,11 @@ fn bridge_op(args: &Map<String, Value>) -> Result<OpSpec, String> {
             let module_id = required_number(args, "moduleId")?;
             let method_id = required_number(args, "methodId")?;
             let extra_args = args.get("args").filter(|value| !value.is_null());
-            let body = args.get("body").and_then(Value::as_str);
+            let body = match args.get("body") {
+                None | Some(Value::Null) => None,
+                Some(Value::String(body)) => Some(body.as_str()),
+                Some(_) => return Err("argument body must be a string".into()),
+            };
             let mut positional = vec![module_id, method_id];
             match (extra_args, body) {
                 (Some(extra), Some(body)) => {
@@ -966,24 +1013,18 @@ fn phoenix_op(args: &Map<String, Value>) -> Result<OpSpec, String> {
     let positional = match name {
         "platform" | "here" => vec![],
         "randomBytes" => {
-            let length = required_number(args, "length")?;
-            let Some(n) = length.as_u64() else {
-                return Err("argument length must be an integer".into());
-            };
-            if !(1..=65536).contains(&n) {
+            let length = non_negative_integer(args, "length")?;
+            if !(1..=65536).contains(&length) {
                 return Err("argument length must be between 1 and 65536".into());
             }
-            vec![length]
+            vec![json!(length)]
         }
         "sleep" => {
-            let ms = required_number(args, "ms")?;
-            let Some(n) = ms.as_u64() else {
-                return Err("argument ms must be a non-negative integer".into());
-            };
-            if n > 3_600_000 {
+            let ms = non_negative_integer(args, "ms")?;
+            if ms > 3_600_000 {
                 return Err("argument ms must be at most 3600000".into());
             }
-            vec![ms]
+            vec![json!(ms)]
         }
         other => return Err(unknown_method("phoenix", other, &PHOENIX_METHODS)),
     };
@@ -1155,6 +1196,12 @@ mod tests {
         );
         assert_eq!(path, "discord.authorize");
         assert_eq!(positional.len(), 1);
+        let error = build_op(
+            "discord",
+            &args(json!({"method": "authorize", "options": {"clientId": "1"}})),
+        )
+        .unwrap_err();
+        assert!(error.contains("options.redirectUri"), "{error}");
 
         let (path, positional) = call("discord", json!({"method": "me"}));
         assert_eq!((path.as_str(), positional.len()), ("discord.me", 0));
@@ -1263,7 +1310,7 @@ mod tests {
         assert_eq!(
             call(
                 "ui",
-                json!({"method": "update", "node": 2, "patch": {"text": "x"}})
+                json!({"method": "update", "node": 2, "props": {"text": "x"}})
             ),
             ("ui.update".into(), vec![json!(2), json!({"text": "x"})])
         );
@@ -1294,12 +1341,12 @@ mod tests {
             (
                 "gateway",
                 json!({"method": "dispatch", "sig": "messageCreate", "payload": {}}),
-                "gateway.dispatch",
+                "dispatch",
             ),
             (
                 "gateway",
                 json!({"method": "enqueue", "sig": "messageCreate", "payload": {}}),
-                "gateway.enqueue",
+                "enqueue",
             ),
             ("commands", json!({"method": "list"}), "commands.list"),
             (
@@ -1577,8 +1624,610 @@ mod tests {
             NATIVE_LOAD_TIMEOUT
         );
         assert_eq!(
-            spec("discord", json!({"method": "authorize", "options": {}})).timeout,
+            spec("discord", json!({"method": "authorize", "options": {"clientId": "1", "redirectUri": "http://x"}})).timeout,
             AUTHORIZE_TIMEOUT
+        );
+        assert_eq!(
+            spec("fetch", json!({"url": "https://example.com"})).timeout,
+            DISCORD_TIMEOUT
+        );
+        assert_eq!(
+            spec(
+                "native",
+                json!({"method": "call", "library": 1, "name": "f"})
+            )
+            .timeout,
+            CALL_TIMEOUT
+        );
+        assert_eq!(spec("eval", json!({"code": "1"})).timeout, CALL_TIMEOUT);
+    }
+
+    #[test]
+    fn discord_http_methods_map_every_body_and_init_combination() {
+        for name in ["post", "put", "patch"] {
+            let path = format!("discord.{name}");
+            assert_eq!(
+                call("discord", json!({"method": name, "path": "/p"})),
+                (path.clone(), vec![json!("/p")])
+            );
+            assert_eq!(
+                call(
+                    "discord",
+                    json!({"method": name, "path": "/p", "body": {"a": 1}})
+                ),
+                (path.clone(), vec![json!("/p"), json!({"a": 1})])
+            );
+            assert_eq!(
+                call(
+                    "discord",
+                    json!({"method": name, "path": "/p", "init": {"headers": {"H": "v"}}})
+                ),
+                (
+                    path.clone(),
+                    vec![json!("/p"), Value::Null, json!({"headers": {"H": "v"}})]
+                )
+            );
+            assert_eq!(
+                call(
+                    "discord",
+                    json!({
+                        "method": name,
+                        "path": "/p",
+                        "body": "text",
+                        "init": {"headers": {"H": "v"}}
+                    })
+                ),
+                (
+                    path,
+                    vec![json!("/p"), json!("text"), json!({"headers": {"H": "v"}})]
+                )
+            );
+        }
+
+        for name in ["request", "get", "delete"] {
+            let path = format!("discord.{name}");
+            assert_eq!(
+                call("discord", json!({"method": name, "path": "/p"})),
+                (path.clone(), vec![json!("/p")])
+            );
+            assert_eq!(
+                call(
+                    "discord",
+                    json!({"method": name, "path": "/p", "init": {"method": "GET"}})
+                ),
+                (path, vec![json!("/p"), json!({"method": "GET"})])
+            );
+        }
+
+        let spec = spec(
+            "discord",
+            json!({"method": "post", "path": "/p", "init": {"body_base64": "aGk="}, "response": "text"}),
+        );
+        assert_eq!(
+            spec.args,
+            json!({
+                "path": "discord.post",
+                "args": ["/p", null, {"body": {"$bytes_base64": "aGk="}}],
+                "response": "text"
+            })
+        );
+
+        for (value, needle) in [
+            (
+                json!({"method": "post", "path": "/p", "init": {"body_base64": 1}}),
+                "init.body_base64",
+            ),
+            (
+                json!({"method": "post", "path": "/p", "body_base64": 1}),
+                "body_base64",
+            ),
+            (
+                json!({"method": "post", "path": "/p", "init": "x"}),
+                "init must be an object",
+            ),
+            (
+                json!({"method": "post", "path": "/p", "response": "yaml"}),
+                "response must be json, text or base64",
+            ),
+            (json!({"method": "voice", "action": "join"}), "toggleMute"),
+            (json!({"method": "voice"}), "action"),
+            (
+                json!({"method": "authorize", "options": "x"}),
+                "options must be an object",
+            ),
+            (
+                json!({"method": "authorize", "options": {"clientId": "1", "redirectUri": "http://x", "scopes": "identify"}}),
+                "options.scopes",
+            ),
+            (
+                json!({"method": "authorize", "options": {"clientId": "1", "redirectUri": "http://x", "responseType": 1}}),
+                "options.responseType",
+            ),
+            (json!({"method": "nope"}), "unknown discord method"),
+        ] {
+            let error = build_op("discord", &args(value.clone())).unwrap_err();
+            assert!(error.contains(needle), "{value}: {error}");
+        }
+    }
+
+    #[test]
+    fn ui_argument_validation_and_optional_trailing_arguments() {
+        assert_eq!(
+            call("ui", json!({"method": "findDown", "root": 1, "match": "x"})),
+            ("ui.findDown".into(), vec![json!(1), json!("x")])
+        );
+        assert_eq!(
+            call(
+                "ui",
+                json!({"method": "dispatch", "node": 2, "event": "press", "payload": {"x": 1}})
+            ),
+            (
+                "ui.dispatch".into(),
+                vec![json!(2), json!("press"), json!({"x": 1})]
+            )
+        );
+        assert_eq!(
+            call(
+                "ui",
+                json!({
+                    "method": "patchProps",
+                    "match": "m",
+                    "patch": {"text": "x"},
+                    "options": {"target": "node", "once": true}
+                })
+            ),
+            (
+                "ui.patchProps".into(),
+                vec![
+                    json!("m"),
+                    json!({"text": "x"}),
+                    json!({"target": "node", "once": true})
+                ]
+            )
+        );
+        assert_eq!(
+            call("ui", json!({"method": "tree"})),
+            ("ui.tree".into(), vec![Value::Null, Value::Null])
+        );
+        assert_eq!(
+            call("ui", json!({"method": "tree", "from": 3})),
+            ("ui.tree".into(), vec![json!(3), Value::Null])
+        );
+        assert_eq!(
+            call("ui", json!({"method": "tree", "depth": "2"})),
+            ("ui.tree".into(), vec![Value::Null, json!(2.0)])
+        );
+
+        for (value, needle) in [
+            (
+                json!({"method": "dispatch", "node": 1, "event": "press", "payload": "x"}),
+                "payload must be an object",
+            ),
+            (
+                json!({"method": "patchProps", "match": "m", "patch": "x"}),
+                "patch must be an object",
+            ),
+            (
+                json!({"method": "patchProps", "match": "m", "patch": {}, "options": "x"}),
+                "options must be an object",
+            ),
+            (
+                json!({"method": "update", "node": 1, "patch": {"a": 1}}),
+                "props",
+            ),
+            (
+                json!({"method": "update", "node": 1, "props": "x"}),
+                "props must be an object",
+            ),
+            (json!({"method": "boom"}), "unknown ui method"),
+        ] {
+            let error = build_op("ui", &args(value.clone())).unwrap_err();
+            assert!(error.contains(needle), "{value}: {error}");
+        }
+    }
+
+    #[test]
+    fn messages_gateway_commands_settings_map_their_arguments() {
+        assert_eq!(
+            call(
+                "messages",
+                json!({"method": "addLocal", "channelId": "c", "content": "hi", "options": {"author": "A"}})
+            ),
+            (
+                "messages.addLocal".into(),
+                vec![json!("c"), json!("hi"), json!({"author": "A"})]
+            )
+        );
+        assert_eq!(
+            call(
+                "messages",
+                json!({"method": "addLocal", "channelId": "c", "content": "hi"})
+            ),
+            ("messages.addLocal".into(), vec![json!("c"), json!("hi")])
+        );
+        assert_eq!(
+            call(
+                "messages",
+                json!({"method": "updateLocal", "message": {"id": "m", "channel_id": "c"}})
+            ),
+            (
+                "messages.updateLocal".into(),
+                vec![json!({"id": "m", "channel_id": "c"})]
+            )
+        );
+        assert_eq!(
+            call(
+                "messages",
+                json!({"method": "deleteLocal", "channelId": "c", "id": "m"})
+            ),
+            ("messages.deleteLocal".into(), vec![json!("c"), json!("m")])
+        );
+
+        assert_eq!(
+            call(
+                "gateway",
+                json!({"method": "dispatch", "sig": "ready", "payload": {"v": 1}})
+            ),
+            ("dispatch".into(), vec![json!("ready"), json!({"v": 1})])
+        );
+        assert_eq!(
+            call(
+                "gateway",
+                json!({"method": "enqueue", "sig": "ready", "payload": {}})
+            ),
+            ("enqueue".into(), vec![json!("ready"), json!({})])
+        );
+
+        assert_eq!(
+            call("commands", json!({"method": "list"})),
+            ("commands.list".into(), vec![])
+        );
+        assert_eq!(
+            call("settings", json!({"method": "requestRestart"})),
+            ("settings.requestRestart".into(), vec![])
+        );
+        assert_eq!(
+            call("settings", json!({"method": "cancelRestart"})),
+            ("settings.cancelRestart".into(), vec![])
+        );
+
+        for (tool, value, needle) in [
+            (
+                "messages",
+                json!({"method": "updateLocal", "message": "x"}),
+                "message must be an object",
+            ),
+            (
+                "gateway",
+                json!({"method": "dispatch", "sig": "ready", "payload": "x"}),
+                "payload must be an object",
+            ),
+            (
+                "gateway",
+                json!({"method": "dispatch", "sig": "ready"}),
+                "payload",
+            ),
+            (
+                "gateway",
+                json!({"method": "nope", "sig": "ready", "payload": {}}),
+                "unknown gateway method",
+            ),
+            (
+                "settings",
+                json!({"method": "define"}),
+                "unknown settings method",
+            ),
+        ] {
+            let error = build_op(tool, &args(value.clone())).unwrap_err();
+            assert!(error.contains(needle), "{tool} {value}: {error}");
+        }
+    }
+
+    #[test]
+    fn storage_secrets_stores_themes_fonts_and_files_map_all_arguments() {
+        assert_eq!(
+            call(
+                "storage",
+                json!({"method": "set", "key": "k", "value": null})
+            ),
+            ("storage.set".into(), vec![json!("k"), Value::Null])
+        );
+        assert_eq!(
+            call("storage", json!({"method": "keys"})),
+            ("storage.keys".into(), vec![])
+        );
+        assert_eq!(
+            call(
+                "secrets",
+                json!({"method": "set", "name": "n", "value": "v"})
+            ),
+            ("secrets.set".into(), vec![json!("n"), json!("v")])
+        );
+        assert_eq!(
+            call("secrets", json!({"method": "delete", "name": "n"})),
+            ("secrets.delete".into(), vec![json!("n")])
+        );
+        assert_eq!(
+            call(
+                "stores",
+                json!({"method": "sql", "query": "select ?", "args": ["a", 1]})
+            ),
+            (
+                "stores.sql".into(),
+                vec![json!("select ?"), json!("a"), json!(1)]
+            )
+        );
+        assert_eq!(
+            call("stores", json!({"method": "sql", "query": "select 1"})),
+            ("stores.sql".into(), vec![json!("select 1")])
+        );
+        assert_eq!(
+            call(
+                "themes",
+                json!({"method": "setParam", "id": "dark", "name": "accent", "value": "#fff"})
+            ),
+            (
+                "themes.setParam".into(),
+                vec![json!("dark"), json!("accent"), json!("#fff")]
+            )
+        );
+        assert_eq!(
+            call(
+                "themes",
+                json!({"method": "setParam", "id": "dark", "name": "n", "value": 3})
+            ),
+            (
+                "themes.setParam".into(),
+                vec![json!("dark"), json!("n"), json!(3)]
+            )
+        );
+        assert_eq!(
+            call(
+                "themes",
+                json!({"method": "setParam", "id": "dark", "name": "n", "value": true})
+            ),
+            (
+                "themes.setParam".into(),
+                vec![json!("dark"), json!("n"), json!(true)]
+            )
+        );
+        assert_eq!(
+            call("themes", json!({"method": "apply", "id": "dark"})),
+            ("themes.apply".into(), vec![json!("dark")])
+        );
+        assert_eq!(
+            call(
+                "fonts",
+                json!({"method": "set", "fonts": {"main": "A", "mono": "B"}})
+            ),
+            ("fonts.set".into(), vec![json!({"main": "A", "mono": "B"})])
+        );
+        assert_eq!(
+            call(
+                "files",
+                json!({"method": "saveAs", "suggested": "a.bin", "data": {"$bytes_base64": "AAE="}})
+            ),
+            (
+                "files.saveAs".into(),
+                vec![json!("a.bin"), json!({"$bytes_base64": "AAE="})]
+            )
+        );
+
+        for (tool, value, needle) in [
+            ("storage", json!({"method": "set", "key": "k"}), "value"),
+            (
+                "secrets",
+                json!({"method": "set", "name": "n", "value": 1}),
+                "value must be a string",
+            ),
+            (
+                "stores",
+                json!({"method": "sql", "query": "q", "args": "x"}),
+                "args must be an array",
+            ),
+            (
+                "themes",
+                json!({"method": "setParam", "id": "d", "name": "n", "value": null}),
+                "number, string or boolean",
+            ),
+            (
+                "themes",
+                json!({"method": "setParam", "id": "d", "name": "n", "value": {"a": 1}}),
+                "number, string or boolean",
+            ),
+            ("themes", json!({"method": "apply"}), "id"),
+            ("themes", json!({"method": "setCss"}), "css"),
+            ("themes", json!({"method": "boom"}), "unknown themes method"),
+            (
+                "fonts",
+                json!({"method": "set", "fonts": "A"}),
+                "fonts must be an object",
+            ),
+            (
+                "files",
+                json!({"method": "saveAs", "suggested": "a", "data": {"$bytes_base64": 1}}),
+                "data must be a string or",
+            ),
+            (
+                "files",
+                json!({"method": "saveAs", "suggested": "a", "data": {"$bytes_base64": "AAE=", "extra": 1}}),
+                "data must be a string or",
+            ),
+        ] {
+            let error = build_op(tool, &args(value.clone())).unwrap_err();
+            assert!(error.contains(needle), "{tool} {value}: {error}");
+        }
+    }
+
+    #[test]
+    fn native_bridge_log_phoenix_fetch_and_eval_map_their_arguments() {
+        assert_eq!(
+            call(
+                "native",
+                json!({"method": "load", "url": "https://x/y.so", "sha256": "ab".repeat(32)})
+            ),
+            (
+                "native.load".into(),
+                vec![json!("https://x/y.so"), json!("ab".repeat(32))]
+            )
+        );
+        assert_eq!(
+            call(
+                "native",
+                json!({"method": "call", "library": 7, "name": "f"})
+            ),
+            ("native.call".into(), vec![json!(7), json!("f")])
+        );
+        assert_eq!(
+            call(
+                "native",
+                json!({"method": "call", "library": 7, "name": "f", "arg": "{}"})
+            ),
+            (
+                "native.call".into(),
+                vec![json!(7), json!("f"), json!("{}")]
+            )
+        );
+
+        assert_eq!(
+            call(
+                "bridge",
+                json!({"method": "invoke", "moduleId": 1, "methodId": 2})
+            ),
+            ("bridge.invoke".into(), vec![json!(1), json!(2)])
+        );
+        assert_eq!(
+            call(
+                "bridge",
+                json!({"method": "invoke", "moduleId": 1, "methodId": 2, "args": {"a": 1}})
+            ),
+            (
+                "bridge.invoke".into(),
+                vec![json!(1), json!(2), json!({"a": 1})]
+            )
+        );
+        assert_eq!(
+            call(
+                "bridge",
+                json!({"method": "invoke", "moduleId": 1, "methodId": 2, "body": "raw"})
+            ),
+            (
+                "bridge.invoke".into(),
+                vec![json!(1), json!(2), json!({}), json!("raw")]
+            )
+        );
+        assert_eq!(
+            call(
+                "bridge",
+                json!({"method": "invoke", "moduleId": 1, "methodId": 2, "args": {"a": 1}, "body": "raw"})
+            ),
+            (
+                "bridge.invoke".into(),
+                vec![json!(1), json!(2), json!({"a": 1}), json!("raw")]
+            )
+        );
+
+        for (tool, value, needle) in [
+            (
+                "native",
+                json!({"method": "load", "url": "https://x/y", "sha256": "abc"}),
+                "64 hex digits",
+            ),
+            (
+                "native",
+                json!({"method": "load", "url": "https://x/y", "sha256": "zz".repeat(32)}),
+                "64 hex digits",
+            ),
+            (
+                "native",
+                json!({"method": "call", "library": 1, "name": "f", "arg": 1}),
+                "arg must be a string",
+            ),
+            (
+                "bridge",
+                json!({"method": "invoke", "moduleId": 1, "methodId": 2, "args": "x"}),
+                "args must be an object",
+            ),
+            (
+                "bridge",
+                json!({"method": "invoke", "moduleId": 1, "methodId": 2, "body": 1}),
+                "body must be a string",
+            ),
+            ("bridge", json!({"method": "invoke"}), "moduleId"),
+        ] {
+            let error = build_op(tool, &args(value.clone())).unwrap_err();
+            assert!(error.contains(needle), "{tool} {value}: {error}");
+        }
+
+        for name in ["debug", "info", "warn", "error"] {
+            assert_eq!(
+                call("log", json!({"method": name, "args": ["a", 1, null]})),
+                (
+                    format!("log.{name}"),
+                    vec![json!("a"), json!(1), Value::Null]
+                )
+            );
+            assert_eq!(
+                call("log", json!({"method": name})),
+                (format!("log.{name}"), vec![])
+            );
+        }
+        let error = build_op("log", &args(json!({"method": "info", "args": "x"}))).unwrap_err();
+        assert!(error.contains("args must be an array"), "{error}");
+
+        assert_eq!(
+            call("phoenix", json!({"method": "platform"})),
+            ("platform".into(), vec![])
+        );
+        assert_eq!(
+            call("phoenix", json!({"method": "randomBytes", "length": "16"})),
+            ("randomBytes".into(), vec![json!(16)])
+        );
+        assert_eq!(
+            call("phoenix", json!({"method": "sleep", "ms": 0})),
+            ("sleep".into(), vec![json!(0)])
+        );
+
+        for (value, needle) in [
+            (
+                json!({"method": "randomBytes", "length": 1.5}),
+                "non-negative integer",
+            ),
+            (
+                json!({"method": "randomBytes", "length": 65537}),
+                "between 1 and 65536",
+            ),
+            (json!({"method": "sleep", "ms": -1}), "non-negative integer"),
+            (json!({"method": "sleep", "ms": 3600001}), "at most 3600000"),
+            (json!({"method": "nope"}), "unknown phoenix method"),
+        ] {
+            let error = build_op("phoenix", &args(value.clone())).unwrap_err();
+            assert!(error.contains(needle), "{value}: {error}");
+        }
+
+        let fetched = spec(
+            "fetch",
+            json!({
+                "url": "https://example.com",
+                "init": {"method": "POST", "body_base64": "aGk="},
+                "response": "base64"
+            }),
+        );
+        assert_eq!(
+            fetched.args,
+            json!({
+                "path": "fetch",
+                "args": [
+                    "https://example.com",
+                    {"method": "POST", "body": {"$bytes_base64": "aGk="}}
+                ],
+                "response": "base64"
+            })
+        );
+        let fetched = spec("fetch", json!({"url": "https://example.com"}));
+        assert_eq!(
+            fetched.args,
+            json!({"path": "fetch", "args": ["https://example.com"]})
         );
     }
 }

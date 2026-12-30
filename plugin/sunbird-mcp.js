@@ -443,23 +443,13 @@
   var INDEX_KEY = `${RESERVED_PREFIX}keys-index`;
   var KEY_PREFIX = `${RESERVED_PREFIX}key-`;
   var KEY_MARK = "sbmcp_";
-  var KEY_RANDOM_BYTES = 32;
-  var MAX_NAME_CHARS = 64;
-  var MAX_SLUG_CHARS = 64 - KEY_PREFIX.length;
-  var MAX_SECRET_BYTES = 1024;
-  var SECRET_NAME = /^[A-Za-z0-9_-]{1,64}$/;
-  var SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
   var records = [];
   var loaded = false;
   var loading = null;
   var keyring = false;
   var changed = null;
-  var mutationQueue = Promise.resolve();
   function errorText(err) {
     return String(err?.message || err);
-  }
-  function redactSecrets(text) {
-    return text.replace(/sbmcp_[0-9a-fA-F]+/g, "[redacted API key]");
   }
   function setOnKeysChanged(handler) {
     changed = handler;
@@ -483,46 +473,20 @@
     return key.length <= 14 ? `${key.slice(0, 4)}\u2026` : `${key.slice(0, 10)}\u2026${key.slice(-4)}`;
   }
   function randomHex(length) {
-    if (typeof phoenix.randomBytes !== "function") {
-      throw new Error("phoenix.randomBytes is unavailable; cannot generate an API key");
-    }
-    const bytes = phoenix.randomBytes(length);
-    if (!(bytes instanceof Uint8Array) || bytes.length !== length) {
-      throw new Error("phoenix.randomBytes returned unexpected bytes");
-    }
+    if (typeof phoenix.randomBytes === "function") return bytesToHex(phoenix.randomBytes(length));
+    const bytes = new Uint8Array(length);
+    for (let i = 0; i < length; i++) bytes[i] = Math.floor(Math.random() * 256);
     return bytesToHex(bytes);
-  }
-  function isRawKey(value) {
-    return typeof value === "string" && value.length > 0 && !value.includes("\0") && utf8ToBytes(value).length <= MAX_SECRET_BYTES;
-  }
-  function secretName(slug) {
-    const name = `${KEY_PREFIX}${slug}`;
-    if (!SECRET_NAME.test(name)) throw new Error(`invalid API key storage name "${name}"`);
-    return name;
-  }
-  function isStoredKey(entry) {
-    if (entry === null || typeof entry !== "object") return false;
-    const item = entry;
-    if (typeof item.name !== "string" || typeof item.slug !== "string" || typeof item.createdAt !== "string") {
-      return false;
-    }
-    if (item.name.length === 0 || Array.from(item.name).length > MAX_NAME_CHARS || /[\u0000-\u001f\u007f]/.test(item.name)) {
-      return false;
-    }
-    if (item.slug.length === 0 || item.slug.length > MAX_SLUG_CHARS || !SLUG.test(item.slug)) {
-      return false;
-    }
-    return item.createdAt.length > 0;
   }
   function readIndex() {
     const raw = phoenix.storage.get(INDEX_KEY);
     if (!Array.isArray(raw)) return [];
     const out = [];
-    const seenSlugs = /* @__PURE__ */ new Set();
     for (const entry of raw) {
-      if (!isStoredKey(entry) || seenSlugs.has(entry.slug)) continue;
-      seenSlugs.add(entry.slug);
-      out.push({ name: entry.name, slug: entry.slug, createdAt: entry.createdAt });
+      if (entry !== null && typeof entry === "object" && typeof entry.name === "string" && typeof entry.slug === "string" && typeof entry.createdAt === "string") {
+        const item = entry;
+        out.push({ name: item.name, slug: item.slug, createdAt: item.createdAt });
+      }
     }
     return out;
   }
@@ -543,54 +507,53 @@
     }
   }
   async function readRawKey(slug) {
-    const name = secretName(slug);
     if (keyring) {
       try {
-        const value2 = await phoenix.secrets.get(name);
-        if (isRawKey(value2)) return { key: value2, fromKeyring: true };
+        const value2 = await phoenix.secrets.get(`${KEY_PREFIX}${slug}`);
+        if (typeof value2 === "string" && value2.length > 0) return value2;
+        return null;
       } catch (err) {
         phoenix.log.warn(
-          `sunbird-mcp: system keychain read failed; using plugin storage: ${redactSecrets(errorText(err))}`
+          `sunbird-mcp: system keychain read failed; using plugin storage: ${errorText(err)}`
         );
         keyring = false;
       }
     }
-    const value = phoenix.storage.get(name);
-    return isRawKey(value) ? { key: value, fromKeyring: false } : null;
+    const value = phoenix.storage.get(`${KEY_PREFIX}${slug}`);
+    return typeof value === "string" && value.length > 0 ? value : null;
   }
   async function writeRawKey(slug, key) {
-    const name = secretName(slug);
-    if (!isRawKey(key)) throw new Error("refusing to store an invalid API key");
     if (keyring) {
       try {
-        await phoenix.secrets.set(name, key);
+        await phoenix.secrets.set(`${KEY_PREFIX}${slug}`, key);
         return;
       } catch (err) {
         phoenix.log.warn(
-          `sunbird-mcp: system keychain write failed; using plugin storage: ${redactSecrets(errorText(err))}`
+          `sunbird-mcp: system keychain write failed; using plugin storage: ${errorText(err)}`
         );
         keyring = false;
       }
     }
-    phoenix.storage.set(name, key);
+    phoenix.storage.set(`${KEY_PREFIX}${slug}`, key);
   }
   async function removeRawKey(slug) {
-    const name = secretName(slug);
     if (keyring) {
       try {
-        await phoenix.secrets.delete(name);
+        await phoenix.secrets.delete(`${KEY_PREFIX}${slug}`);
+        return;
       } catch (err) {
         phoenix.log.warn(
-          `sunbird-mcp: system keychain delete failed; removing plugin storage copy too: ${redactSecrets(errorText(err))}`
+          `sunbird-mcp: system keychain delete failed; cleaning plugin storage: ${errorText(err)}`
         );
+        keyring = false;
       }
     }
-    phoenix.storage.delete(name);
+    phoenix.storage.delete(`${KEY_PREFIX}${slug}`);
   }
   function loadKeys() {
     if (loaded) return Promise.resolve();
     if (loading) return loading;
-    const attempt = (async () => {
+    loading = (async () => {
       keyring = await probeKeyring();
       if (!keyring) {
         phoenix.log.warn(
@@ -600,123 +563,61 @@
       const index = readIndex();
       const next = [];
       for (const entry of index) {
-        const stored = await readRawKey(entry.slug);
-        if (stored === null) {
+        const key = await readRawKey(entry.slug);
+        if (key === null) {
           phoenix.log.warn(
-            `sunbird-mcp: stored API key "${redactSecrets(entry.name)}" is missing; it will be dropped when the key list is next saved`
+            `sunbird-mcp: stored API key "${entry.name}" is missing; open Show API keys to clean it up`
           );
           continue;
         }
-        if (!stored.fromKeyring && keyring) {
-          try {
-            await phoenix.secrets.set(secretName(entry.slug), stored.key);
-            phoenix.storage.delete(secretName(entry.slug));
-          } catch (err) {
-            phoenix.log.warn(
-              `sunbird-mcp: system keychain write failed; keeping the key in plugin storage: ${redactSecrets(errorText(err))}`
-            );
-          }
-        }
-        next.push({ ...entry, key: stored.key });
+        next.push({ ...entry, key });
       }
       records = next;
       loaded = true;
     })();
-    loading = attempt;
-    attempt.catch(() => {
-      if (loading === attempt) loading = null;
-    });
-    return attempt;
-  }
-  function nameChars(text) {
-    return Array.from(text).filter((char) => {
-      const code = char.codePointAt(0) ?? 0;
-      return !(char.length === 1 && code >= 55296 && code <= 57343);
-    });
-  }
-  function cleanName(requested) {
-    const collapsed = requested.replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim();
-    return nameChars(collapsed).slice(0, MAX_NAME_CHARS).join("").trim();
-  }
-  function withSuffix(base, suffix) {
-    const suffixLength = Array.from(suffix).length;
-    const room = Math.max(1, MAX_NAME_CHARS - suffixLength);
-    return `${nameChars(base).slice(0, room).join("").trimEnd()}${suffix}`;
+    return loading;
   }
   function uniqueName(requested) {
     const taken = new Set(records.map((record) => record.name.toLowerCase()));
-    const base = cleanName(requested);
+    let base = requested.trim().replace(/\s+/g, " ").slice(0, 48);
     if (!base) {
       let n = 1;
-      while (taken.has(`key-${n}`)) n += 1;
-      return `key-${n}`;
+      while (taken.has(`key-${n}`)) n++;
+      base = `key-${n}`;
     }
-    if (!taken.has(base.toLowerCase())) return base;
-    for (let n = 2; ; n += 1) {
-      const candidate = withSuffix(base, `-${n}`);
-      if (!taken.has(candidate.toLowerCase())) return candidate;
-    }
+    let name = base;
+    for (let n = 2; taken.has(name.toLowerCase()); n++) name = `${base}-${n}`;
+    return name.slice(0, 64);
   }
   function uniqueSlug(name) {
     const taken = new Set(records.map((record) => record.slug));
-    const base = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, MAX_SLUG_CHARS) || "key";
+    const base = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 32) || "key";
     let slug = base;
-    for (let n = 2; taken.has(slug); n += 1) {
-      const suffix = `-${n}`;
-      slug = `${base.slice(0, Math.max(1, MAX_SLUG_CHARS - suffix.length))}${suffix}`;
-    }
+    for (let n = 2; taken.has(slug); n++) slug = `${base.slice(0, 28)}-${n}`;
     return slug;
   }
-  function serialize(work) {
-    const run2 = mutationQueue.then(work, work);
-    mutationQueue = run2.then(
-      () => void 0,
-      () => void 0
-    );
-    return run2;
+  async function generateKey(requestedName = "") {
+    await loadKeys();
+    const name = uniqueName(requestedName);
+    const slug = uniqueSlug(name);
+    const key = `${KEY_MARK}${randomHex(32)}`;
+    const createdAt = (/* @__PURE__ */ new Date()).toISOString();
+    await writeRawKey(slug, key);
+    const record = { name, slug, createdAt, key };
+    records.push(record);
+    writeIndex();
+    notifyChanged();
+    return { ...record };
   }
-  function generateKey(requestedName = "") {
-    return serialize(async () => {
-      await loadKeys();
-      const name = uniqueName(requestedName);
-      const slug = uniqueSlug(name);
-      const key = `${KEY_MARK}${randomHex(KEY_RANDOM_BYTES)}`;
-      const createdAt = (/* @__PURE__ */ new Date()).toISOString();
-      await writeRawKey(slug, key);
-      const record = { name, slug, createdAt, key };
-      records.push(record);
-      try {
-        writeIndex();
-      } catch (err) {
-        const index = records.indexOf(record);
-        if (index >= 0) records.splice(index, 1);
-        try {
-          await removeRawKey(slug);
-        } catch {
-        }
-        throw err;
-      }
-      notifyChanged();
-      return { ...record };
-    });
-  }
-  function revokeKey(slug) {
-    return serialize(async () => {
-      await loadKeys();
-      const index = records.findIndex((record) => record.slug === slug);
-      if (index < 0) return null;
-      const removed = records[index];
-      await removeRawKey(slug);
-      records.splice(index, 1);
-      try {
-        writeIndex();
-      } catch (err) {
-        records.splice(index, 0, removed);
-        throw err;
-      }
-      notifyChanged();
-      return removed.name;
-    });
+  async function revokeKey(slug) {
+    await loadKeys();
+    const index = records.findIndex((record) => record.slug === slug);
+    if (index < 0) return null;
+    const [removed] = records.splice(index, 1);
+    await removeRawKey(slug);
+    writeIndex();
+    notifyChanged();
+    return removed.name;
   }
 
   // src/bytes.ts
@@ -741,22 +642,23 @@
   function base64Decode(text) {
     const clean2 = text.replace(/\s+/g, "");
     if (clean2.length % 4 !== 0) throw new Error("invalid base64: length is not a multiple of 4");
+    if (clean2.length === 0) return new Uint8Array(0);
     let padding = 0;
     if (clean2.endsWith("==")) padding = 2;
     else if (clean2.endsWith("=")) padding = 1;
+    const dataLength = clean2.length - padding;
+    for (let i = 0; i < dataLength; i++) {
+      if (LOOKUP[clean2[i]] === void 0) throw new Error("invalid base64 character");
+    }
+    for (let i = dataLength; i < clean2.length; i++) {
+      if (clean2[i] !== "=") throw new Error("invalid base64 padding");
+    }
     const out = new Uint8Array(clean2.length / 4 * 3 - padding);
     let pos = 0;
     for (let i = 0; i < clean2.length; i += 4) {
-      const isLast = i + 4 === clean2.length;
       const chars = [clean2[i], clean2[i + 1], clean2[i + 2], clean2[i + 3]];
       for (let j = 0; j < 4; j++) {
-        const ch = chars[j];
-        if (ch === "=") {
-          if (!isLast || j !== 2 && j !== 3) throw new Error("invalid base64 padding");
-          chars[j] = "A";
-        } else if (LOOKUP[ch] === void 0) {
-          throw new Error("invalid base64 character");
-        }
+        if (chars[j] === "=") chars[j] = "A";
       }
       const n = LOOKUP[chars[0]] << 18 | LOOKUP[chars[1]] << 12 | LOOKUP[chars[2]] << 6 | LOOKUP[chars[3]];
       if (pos < out.length) out[pos++] = n >> 16 & 255;
@@ -845,12 +747,19 @@
     }
     const fn = owner[parts[parts.length - 1]];
     if (typeof fn !== "function") {
-      throw new Error(`phoenix.${path} is not available`);
+      if (fn === void 0) {
+        throw new Error(`phoenix.${path} is not available`);
+      }
+      return { owner: null, fn: () => fn };
     }
     return { owner, fn };
   }
   async function call(path, rawArgs, responseMode) {
-    const args = decodeByteMarkers(rawArgs ?? []);
+    const raw = rawArgs ?? [];
+    if (!Array.isArray(raw)) {
+      throw new Error("Op args must be an array");
+    }
+    const args = decodeByteMarkers(raw);
     const { owner, fn } = target(path);
     const value = await fn.apply(owner, args);
     if (isFetchResponse(value)) {
@@ -870,6 +779,9 @@
         return call(String(args.path), args.args, args.response);
       case "eval":
       case "discord_eval":
+        if (typeof args.code !== "string") {
+          throw new Error("Op eval code must be a string");
+        }
         return encodeValue(await evaluate(phoenix, args.code));
     }
     throw new Error(`unknown op ${op}`);
@@ -968,16 +880,8 @@
     try {
       libraryId = await phoenix.native.load(
         "https://github.com/sunbird-mcp/sunbird-mcp/releases/latest/download/libsunbird_mcp.so",
-        "ad35e389e96306472cbacd90d9bc9213eca1c28f4d12af662d4c19a9454b1c0e"
+        "0ce8c279cc422b5cc7379fabcf13ef3409d7f7630dbe99e004870857c4634454"
       );
-      if (stopped) {
-        try {
-          callNative("sunbird_mcp_stop");
-        } catch {
-        }
-        libraryId = null;
-        return;
-      }
       const reply = callNative(
         "sunbird_mcp_start",
         JSON.stringify({ port: BRIDGE_PORT, keys: verifiers() })
@@ -1052,17 +956,12 @@
     }
   }
   function copyText(text, what) {
-    try {
-      if (typeof phoenix.ui?.copy === "function") {
-        phoenix.ui.copy(text);
-        if (typeof phoenix.ui?.toast === "function") phoenix.ui.toast(`Copied ${what}`);
-        return true;
-      }
-      phoenix.log.warn(`sunbird-mcp: clipboard is unavailable; could not copy ${what}`);
-    } catch (err) {
-      phoenix.log.warn(`sunbird-mcp: could not copy ${what}: ${redactSecrets(errorText(err))}`);
+    if (typeof phoenix.ui?.copy === "function") {
+      phoenix.ui.copy(text);
+      if (typeof phoenix.ui?.toast === "function") phoenix.ui.toast(`Copied ${what}`);
+    } else {
+      phoenix.log.warn(`sunbird-mcp: clipboard is unavailable; open Show API keys to read ${what}`);
     }
-    return false;
   }
   async function generateFromSettings() {
     try {
@@ -1073,9 +972,7 @@
         `sunbird-mcp: generated API key "${record.name}" (${keyringInUse() ? "system keychain" : "plugin storage"})`
       );
     } catch (err) {
-      phoenix.log.error(
-        `sunbird-mcp: could not generate an API key: ${redactSecrets(errorText(err))}`
-      );
+      phoenix.log.error(`sunbird-mcp: could not generate an API key: ${errorText(err)}`);
     }
   }
   async function revokeFromPage(slug) {
@@ -1086,14 +983,8 @@
       }
       await openKeysPage();
     } catch (err) {
-      phoenix.log.error(
-        `sunbird-mcp: could not revoke the API key: ${redactSecrets(errorText(err))}`
-      );
+      phoenix.log.error(`sunbird-mcp: could not revoke the API key: ${errorText(err)}`);
     }
-  }
-  async function generateFromPage() {
-    await generateFromSettings();
-    await openKeysPage();
   }
   async function openKeysPage() {
     try {
@@ -1130,9 +1021,8 @@ created ${record.createdAt}`
               label: `Copy ${record.name}`,
               primary: true,
               onPress: () => {
-                if (copyText(record.key, `API key "${record.name}"`)) {
-                  phoenix.log.info(`sunbird-mcp: copied API key "${record.name}"`);
-                }
+                copyText(record.key, `API key "${record.name}"`);
+                phoenix.log.info(`sunbird-mcp: copied API key "${record.name}"`);
               }
             },
             {
@@ -1151,16 +1041,14 @@ created ${record.createdAt}`
           {
             label: "Generate another key",
             onPress: () => {
-              void generateFromPage();
+              void generateFromSettings();
             }
           }
         ]
       });
       openPage = phoenix.ui.openPage({ title: "sunbird-mcp API keys", sections });
     } catch (err) {
-      phoenix.log.error(
-        `sunbird-mcp: could not open the API key page: ${redactSecrets(errorText(err))}`
-      );
+      phoenix.log.error(`sunbird-mcp: could not open the API key page: ${errorText(err)}`);
     }
   }
   var settings = phoenix.settings.define({

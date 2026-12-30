@@ -8,8 +8,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 
 export const source = readFileSync(join(here, "..", "sunbird-mcp.js"), "utf8");
 
-export function reply(status, body) {
-  const text = body === undefined ? "" : JSON.stringify(body);
+export function rawReply(status, text) {
   return {
     status,
     ok: status >= 200 && status < 300,
@@ -17,6 +16,11 @@ export function reply(status, body) {
     json: () => JSON.parse(text),
     bytes: () => new Uint8Array(Buffer.from(text, "utf8")),
   };
+}
+
+export function reply(status, body) {
+  const text = body === undefined ? "" : JSON.stringify(body);
+  return rawReply(status, text);
 }
 
 const nodes = {
@@ -46,6 +50,23 @@ export function makeBridge(options = {}) {
     http: [],
     fetchCalls: [],
     voiceActions: [],
+    authorizeCalls: [],
+    meCalls: 0,
+    dispatchCalls: [],
+    enqueueCalls: [],
+    hereCalls: 0,
+    sleepCalls: [],
+    uiCalls: [],
+    updateLocalCalls: [],
+    deleteLocalCalls: [],
+    settingsCalls: [],
+    commandListCalls: 0,
+    storesCalls: [],
+    themeCalls: [],
+    spotifyCalls: [],
+    fontCalls: [],
+    bridgeCalls: [],
+    nativeToolCalls: [],
     savedFiles: [],
     localMessages: [],
     storageData: { ...(options.storage ?? {}) },
@@ -118,6 +139,10 @@ export function makeBridge(options = {}) {
     },
     call(id, name, arg) {
       b.calls.push({ id, name, arg });
+      if (!name.startsWith("sunbird_mcp_")) {
+        b.nativeToolCalls.push({ id, name, arg });
+        return "native-answer";
+      }
       switch (name) {
         case "sunbird_mcp_start": {
           const config = parse(arg);
@@ -158,6 +183,10 @@ export function makeBridge(options = {}) {
       }
     },
   };
+  const record = (list, method) =>
+    (...args) => {
+      list.push({ method, args });
+    };
 
   b.phoenix = {
     storage: b.storage,
@@ -179,8 +208,15 @@ export function makeBridge(options = {}) {
         }
         return live;
       },
-      requestRestart() {},
-      cancelRestart() {},
+      requestRestart: record(b.settingsCalls, "requestRestart"),
+      cancelRestart: record(b.settingsCalls, "cancelRestart"),
+    },
+    dispatch(sig, payload) {
+      b.dispatchCalls.push({ sig, payload });
+      return true;
+    },
+    enqueue(sig, payload) {
+      b.enqueueCalls.push({ sig, payload });
     },
     onUnload(fn) {
       b.unload = fn;
@@ -191,22 +227,46 @@ export function makeBridge(options = {}) {
       if (options.randomBytes) return options.randomBytes(length);
       return new Uint8Array(length).fill(0xab);
     },
-    sleep(_ms) {
+    sleep(ms) {
+      b.sleepCalls.push(ms);
       return new Promise((resolve) => {
         const timer = setTimeout(resolve, 1);
         timer.unref?.();
       });
     },
     platform: "linux",
-    here: () => ({ channelId: "c1", guildId: "g1", userId: "u1" }),
+    here: () => {
+      b.hereCalls += 1;
+      return { channelId: "c1", guildId: "g1", userId: "u1" };
+    },
     ui: {
-      find: () => [2],
-      findDown: () => null,
-      node: (id) => nodes[id] ?? null,
-      root: () => 1,
-      dispatch: () => true,
-      patchProps: () => () => {},
-      update: () => {},
+      find: (match) => {
+        b.uiCalls.push({ method: "find", args: [match] });
+        return [2];
+      },
+      findDown: (root, match, maxDepth) => {
+        b.uiCalls.push({ method: "findDown", args: [root, match, maxDepth] });
+        return null;
+      },
+      node: (id) => {
+        b.uiCalls.push({ method: "node", args: [id] });
+        return nodes[id] ?? null;
+      },
+      root: () => {
+        b.uiCalls.push({ method: "root", args: [] });
+        return 1;
+      },
+      dispatch: (node, event, payload) => {
+        b.uiCalls.push({ method: "dispatch", args: [node, event, payload] });
+        return true;
+      },
+      patchProps: (match, patch, options) => {
+        b.uiCalls.push({ method: "patchProps", args: [match, patch, options] });
+        return () => {};
+      },
+      update: (node, props) => {
+        b.uiCalls.push({ method: "update", args: [node, props] });
+      },
       copy: (text) => b.copied.push(text),
       toast: (text) => b.toasts.push(text),
       openPage: (options) => {
@@ -225,6 +285,8 @@ export function makeBridge(options = {}) {
       },
       get(path, init) {
         b.http.push({ method: "get", path, init });
+        if (path === "/raw-text") return Promise.resolve(rawReply(200, "plain text"));
+        if (path === "/empty") return Promise.resolve(rawReply(204, ""));
         return Promise.resolve(reply(200, { id: "u1", username: "tester" }));
       },
       post(path, body, init) {
@@ -244,18 +306,26 @@ export function makeBridge(options = {}) {
         return Promise.resolve(reply(200, {}));
       },
       me() {
+        b.meCalls += 1;
         return Promise.resolve({ id: "u1", username: "tester" });
       },
       voice(action) {
         b.voiceActions.push(action);
         return Promise.resolve();
       },
-      authorize() {
+      authorize(options) {
+        b.authorizeCalls.push(options);
         return Promise.resolve("https://discord.com/oauth2/authorize");
       },
     },
     fetch(url, init) {
       b.fetchCalls.push({ url, init });
+      if (url === "https://example.com/raw-text") {
+        return Promise.resolve(rawReply(200, "plain text"));
+      }
+      if (url === "https://example.com/empty") {
+        return Promise.resolve(rawReply(204, ""));
+      }
       return Promise.resolve(reply(200, { ok: true }));
     },
     messages: {
@@ -263,46 +333,99 @@ export function makeBridge(options = {}) {
         b.localMessages.push({ channelId, content, options });
         return "local1";
       },
-      updateLocal() {
+      updateLocal(message) {
+        b.updateLocalCalls.push(message);
         return true;
       },
-      deleteLocal() {
+      deleteLocal(channelId, id) {
+        b.deleteLocalCalls.push({ channelId, id });
         return true;
       },
     },
     gateway: {
-      dispatch() {
-        return true;
+      onSend() {
+        return () => {};
       },
-      enqueue() {},
     },
     commands: {
       list() {
-        return [];
+        b.commandListCalls += 1;
+        return [{ name: "test", description: "Test", plugin: "sunbird-mcp" }];
+      },
+    },
+    stores: {
+      async sql(query, ...args) {
+        b.storesCalls.push({ query, args });
+        return [{ n: 1 }];
       },
     },
     themes: {
-      supported: () => true,
-      list: () => [],
-      apply() {},
-      setCss: () => true,
-      reload: () => true,
-      quickCss: () => "",
-      clear() {},
-      openThemesDir() {},
-      params: () => [],
-      setParam() {},
+      supported: () => {
+        b.themeCalls.push({ method: "supported", args: [] });
+        return true;
+      },
+      list: () => {
+        b.themeCalls.push({ method: "list", args: [] });
+        return [];
+      },
+      apply: (...args) => {
+        b.themeCalls.push({ method: "apply", args });
+      },
+      setCss: (...args) => {
+        b.themeCalls.push({ method: "setCss", args });
+        return true;
+      },
+      reload: () => {
+        b.themeCalls.push({ method: "reload", args: [] });
+        return true;
+      },
+      quickCss: () => {
+        b.themeCalls.push({ method: "quickCss", args: [] });
+        return "";
+      },
+      clear: () => {
+        b.themeCalls.push({ method: "clear", args: [] });
+      },
+      openThemesDir: () => {
+        b.themeCalls.push({ method: "openThemesDir", args: [] });
+      },
+      params: (...args) => {
+        b.themeCalls.push({ method: "params", args });
+        return [];
+      },
+      setParam: (...args) => {
+        b.themeCalls.push({ method: "setParam", args });
+      },
     },
     spotify: {
-      keepPlayingInVoice: () => () => {},
-      keepActivityWhenIdle: () => () => {},
-      freeListenAlong: () => () => {},
+      keepPlayingInVoice: () => {
+        b.spotifyCalls.push({ method: "keepPlayingInVoice", args: [] });
+        return () => {};
+      },
+      keepActivityWhenIdle: () => {
+        b.spotifyCalls.push({ method: "keepActivityWhenIdle", args: [] });
+        return () => {};
+      },
+      freeListenAlong: () => {
+        b.spotifyCalls.push({ method: "freeListenAlong", args: [] });
+        return () => {};
+      },
     },
     fonts: {
-      supported: () => true,
-      list: () => ["Inter"],
-      set() {},
-      clear() {},
+      supported: () => {
+        b.fontCalls.push({ method: "supported", args: [] });
+        return true;
+      },
+      list: () => {
+        b.fontCalls.push({ method: "list", args: [] });
+        return ["Inter"];
+      },
+      set: (...args) => {
+        b.fontCalls.push({ method: "set", args });
+      },
+      clear: () => {
+        b.fontCalls.push({ method: "clear", args: [] });
+      },
     },
     files: {
       async saveAs(suggested, data) {
@@ -311,7 +434,8 @@ export function makeBridge(options = {}) {
       },
     },
     bridge: {
-      invoke() {
+      invoke(...args) {
+        b.bridgeCalls.push(args);
         return false;
       },
     },

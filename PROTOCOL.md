@@ -98,9 +98,9 @@ exact method enums, required arguments, validation and timeouts.
 | Tool | Methods / shape |
 |---|---|
 | `discord` | `authorize(options)`, `me()`, `voice(action)`, `request(path, init?)`, `get(path, init?)`, `delete(path, init?)`, `post(path, body?, init?)`, `put(path, body?, init?)`, `patch(path, body?, init?)` |
-| `ui` | `root()`, `node(id)`, `find(match)`, `findDown(root, match, maxDepth?)`, `dispatch(node, event, payload?)`, `patchProps(match, patch, options?)`, `update(node, patch)`, `tree(from?, depth?)` (MCP helper, not a Sunbird method) |
+| `ui` | `root()`, `node(id)`, `find(match)`, `findDown(root, match, maxDepth?)`, `dispatch(node, event, payload?)`, `patchProps(match, patch, options?)`, `update(node, props)`, `tree(from?, depth?)` (MCP helper built from `ui.root`/`ui.node`; depth defaults to 4 and is capped at 10) |
 | `messages` | `addLocal(channelId, content, options?)`, `updateLocal(message)`, `deleteLocal(channelId, id)` |
-| `gateway` | `dispatch(sig, payload)`, `enqueue(sig, payload)` |
+| `gateway` | `dispatch(sig, payload)`, `enqueue(sig, payload)` (top-level `phoenix.dispatch` / `phoenix.enqueue`; `phoenix.gateway` itself only holds hook points and `onSend`) |
 | `commands` | `list()` |
 | `settings` | `requestRestart()`, `cancelRestart()` |
 | `storage` | `get(key)`, `set(key, value)`, `delete(key)`, `keys()` |
@@ -113,9 +113,35 @@ exact method enums, required arguments, validation and timeouts.
 | `native` | `load(url, sha256)`, `call(library, name, arg?)` |
 | `bridge` | `invoke(moduleId, methodId, args?, body?)` |
 | `log` | `debug(...args)`, `info(...args)`, `warn(...args)`, `error(...args)` (arguments are the `args` array) |
-| `phoenix` | `platform()`, `here()`, `randomBytes(length)`, `sleep(ms)` |
+| `phoenix` | `platform` (value, not a function), `here()`, `randomBytes(length)`, `sleep(ms)` |
 | `fetch` | `phoenix.fetch(url, init?)` — arguments `url`, optional `init`, optional `response` |
 | `eval` | `{code}` — runs JavaScript with `phoenix` in scope; escape hatch, bypasses every convention below |
+
+#### Eval-only members
+
+The registry mirrors every JSON-serializable member of the documented namespaces except those
+below, which take JS callbacks, register hooks/UI, or drive UI chrome. `eval` reaches all of them.
+`bridge/tests/phoenix_inventory.rs` parses `reference/phoenix.d.ts` and fails when a method is
+neither mirrored nor listed here, when a mirrored method or parameter is missing from its Tool
+schema, or when a listed method disappears from the types.
+
+- `phoenix.on`, `phoenix.hook`, `phoenix.onUnload`, `phoenix.onAccountSwitch`.
+- `phoenix.gateway.onSend`, and the `Sig` hook-point properties on `phoenix.gateway`.
+- `phoenix.discord.onRequest`, `phoenix.discord.onResponse`.
+- `phoenix.messages.onSend`, `phoenix.messages.onEmojiPick`, `phoenix.messages.onStickerPick`.
+- `phoenix.commands.register`.
+- `phoenix.settings.define`.
+- `phoenix.ui` methods other than `root`, `node`, `find`, `findDown`, `dispatch`, `patchProps`,
+  `update`: `addHeaderButton`, `addComposerButton`, `addComposerPickerButton`, `addAccountButton`,
+  `addMessageAccessory`, `addMemberDecoration`, `addChannelDecoration`,
+  `addMessageHeaderDecoration`, `addServerTooltip`, `addServerListButton`, `setFolderIcon`,
+  `plainFolderIcons`, `addMessageAction`, `addMenuAction`, `addProfileSection`, `addProfileTab`,
+  `choose`, `showSheet`, `openPage`, `showFloatingPanel`, `hide`, `hideCount`, `disableCallIdle`,
+  `unlockAvatarViewer`, `unlockStreamQuality`, `collapseChannels`, `stayAfterForward`,
+  `addShortcut`, `addGlobalShortcut`, `recordShortcut`, `onEvent`, `onNode`, `holdProps`, `mount`,
+  `openSheet`, `notify`, `disableHaptics`, `remapColors`, `importFont`, `setDefaultFont`, `restart`,
+  `addUserPanel`, `patchView`, `addSettingsEntry`, `copy`, `windowSize`, `openUrl`, `discordText`,
+  `toast`.
 
 #### Bytes
 

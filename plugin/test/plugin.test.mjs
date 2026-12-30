@@ -685,8 +685,419 @@ test("base64 helpers round-trip and reject malformed input", async () => {
   }
   assert.throws(() => mod.base64Decode("abc"), /invalid base64/);
   assert.throws(() => mod.base64Decode("!!!!"), /invalid base64/);
+  assert.throws(() => mod.base64Decode("AA=A"), /invalid base64/);
+  assert.throws(() => mod.base64Decode("A==="), /invalid base64/);
   assert.deepEqual(
     [...mod.decodeByteMarkers({ a: { $bytes_base64: "aGk=" } }).a],
     [104, 105],
   );
+  assert.deepEqual(
+    mod.encodeValue({ f: () => {}, u: undefined, bytes: new Uint8Array([1, 2]) }),
+    { f: true, u: null, bytes: { $bytes_base64: "AQI=" } },
+  );
+});
+
+async function runOps(b, ops) {
+  const start = b.results.length;
+  ops.forEach((op, index) => {
+    b.ops.push({
+      id: op.id ?? `op-${start}-${index}`,
+      tool: op.tool ?? "test",
+      op: op.op ?? "call",
+      args: op.args,
+    });
+  });
+  await waitFor(() => b.results.length === start + ops.length);
+  return b.results.slice(start);
+}
+
+test("every mirrored method path calls the matching phoenix member", async () => {
+  const b = await loaded();
+  const ops = [
+    {
+      tool: "discord",
+      args: { path: "discord.authorize", args: [{ clientId: "1", redirectUri: "https://x" }] },
+    },
+    { tool: "discord", args: { path: "discord.me", args: [] } },
+    { tool: "discord", args: { path: "discord.voice", args: ["toggleMute"] } },
+    { tool: "discord", args: { path: "discord.request", args: ["/users/@me"] } },
+    {
+      tool: "discord",
+      args: { path: "discord.get", args: ["/channels/1", { headers: { A: "b" } }] },
+    },
+    { tool: "discord", args: { path: "discord.delete", args: ["/x"] } },
+    { tool: "discord", args: { path: "discord.post", args: ["/c", { content: "hi" }] } },
+    {
+      tool: "discord",
+      args: { path: "discord.put", args: ["/c", "text", { headers: { H: "1" } }] },
+    },
+    {
+      tool: "discord",
+      args: { path: "discord.patch", args: ["/c", null, { method: "PATCH" }] },
+    },
+    { tool: "ui", args: { path: "ui.root", args: [] } },
+    { tool: "ui", args: { path: "ui.node", args: [2] } },
+    { tool: "ui", args: { path: "ui.find", args: [{ kind: "text" }] } },
+    { tool: "ui", args: { path: "ui.findDown", args: [1, "a", 2] } },
+    {
+      tool: "ui",
+      args: { path: "ui.dispatch", args: [2, "press", { x: 1 }] },
+    },
+    {
+      tool: "ui",
+      args: { path: "ui.patchProps", args: ["m", { text: "x" }, { once: true }] },
+    },
+    { tool: "ui", args: { path: "ui.update", args: [2, { text: "x" }] } },
+    { tool: "ui", args: { path: "ui.tree", args: [null, 1] } },
+    {
+      tool: "messages",
+      args: {
+        path: "messages.addLocal",
+        args: ["c", "hi", { author: "A" }],
+      },
+    },
+    {
+      tool: "messages",
+      args: {
+        path: "messages.updateLocal",
+        args: [{ id: "m", channel_id: "c" }],
+      },
+    },
+    {
+      tool: "messages",
+      args: { path: "messages.deleteLocal", args: ["c", "m"] },
+    },
+    {
+      tool: "gateway",
+      args: { path: "dispatch", args: ["ready", { v: 1 }] },
+    },
+    {
+      tool: "gateway",
+      args: { path: "enqueue", args: ["ready", { v: 2 }] },
+    },
+    { tool: "commands", args: { path: "commands.list", args: [] } },
+    { tool: "settings", args: { path: "settings.requestRestart", args: [] } },
+    { tool: "settings", args: { path: "settings.cancelRestart", args: [] } },
+    { tool: "storage", args: { path: "storage.set", args: ["k", { a: 1 }] } },
+    { tool: "storage", args: { path: "storage.get", args: ["k"] } },
+    { tool: "storage", args: { path: "storage.keys", args: [] } },
+    { tool: "storage", args: { path: "storage.delete", args: ["k"] } },
+    { tool: "secrets", args: { path: "secrets.set", args: ["n", "v"] } },
+    { tool: "secrets", args: { path: "secrets.get", args: ["n"] } },
+    { tool: "secrets", args: { path: "secrets.delete", args: ["n"] } },
+    {
+      tool: "stores",
+      args: { path: "stores.sql", args: ["select ?", "a", 1] },
+    },
+    { tool: "themes", args: { path: "themes.supported", args: [] } },
+    { tool: "themes", args: { path: "themes.list", args: [] } },
+    { tool: "themes", args: { path: "themes.apply", args: ["dark"] } },
+    { tool: "themes", args: { path: "themes.setCss", args: ["a{}"] } },
+    { tool: "themes", args: { path: "themes.reload", args: [] } },
+    { tool: "themes", args: { path: "themes.quickCss", args: [] } },
+    { tool: "themes", args: { path: "themes.clear", args: [] } },
+    { tool: "themes", args: { path: "themes.openThemesDir", args: [] } },
+    { tool: "themes", args: { path: "themes.params", args: ["dark"] } },
+    {
+      tool: "themes",
+      args: { path: "themes.setParam", args: ["dark", "accent", "#fff"] },
+    },
+    { tool: "spotify", args: { path: "spotify.keepPlayingInVoice", args: [] } },
+    {
+      tool: "spotify",
+      args: { path: "spotify.keepActivityWhenIdle", args: [] },
+    },
+    { tool: "spotify", args: { path: "spotify.freeListenAlong", args: [] } },
+    { tool: "fonts", args: { path: "fonts.supported", args: [] } },
+    { tool: "fonts", args: { path: "fonts.list", args: [] } },
+    {
+      tool: "fonts",
+      args: { path: "fonts.set", args: [{ main: "A" }] },
+    },
+    { tool: "fonts", args: { path: "fonts.clear", args: [] } },
+    {
+      tool: "files",
+      args: { path: "files.saveAs", args: ["a.txt", "hi"] },
+    },
+    {
+      tool: "files",
+      args: {
+        path: "files.saveAs",
+        args: ["a.bin", { $bytes_base64: Buffer.from([0, 1]).toString("base64") }],
+      },
+    },
+    {
+      tool: "native",
+      args: { path: "native.load", args: ["https://x/y.so", "ab".repeat(32)] },
+    },
+    { tool: "native", args: { path: "native.call", args: [7, "f", "{}"] } },
+    { tool: "native", args: { path: "native.call", args: [7, "g"] } },
+    {
+      tool: "bridge",
+      args: { path: "bridge.invoke", args: [1, 2, { a: 1 }, "raw"] },
+    },
+    { tool: "log", args: { path: "log.debug", args: ["LOG-DEBUG-MARKER"] } },
+    { tool: "log", args: { path: "log.info", args: ["LOG-INFO-MARKER"] } },
+    { tool: "log", args: { path: "log.warn", args: ["LOG-WARN-MARKER"] } },
+    { tool: "log", args: { path: "log.error", args: ["LOG-ERROR-MARKER"] } },
+    { tool: "phoenix", args: { path: "platform", args: [] } },
+    { tool: "phoenix", args: { path: "here", args: [] } },
+    { tool: "phoenix", args: { path: "randomBytes", args: [4] } },
+    { tool: "phoenix", args: { path: "sleep", args: [5] } },
+    {
+      tool: "fetch",
+      args: {
+        path: "fetch",
+        args: ["https://example.com", { method: "POST", body: "x" }],
+      },
+    },
+    { tool: "eval", op: "eval", args: { code: "1 + 1" } },
+  ];
+
+  const results = await runOps(b, ops);
+  const failures = results.filter((result) => !result.ok);
+  assert.deepEqual(failures, []);
+
+  assert.deepEqual(b.authorizeCalls, [{ clientId: "1", redirectUri: "https://x" }]);
+  assert.equal(b.meCalls, 1);
+  assert.deepEqual(b.voiceActions, ["toggleMute"]);
+  assert.deepEqual(
+    b.http.map((entry) => entry.method),
+    ["request", "get", "delete", "post", "put", "patch"],
+  );
+  assert.deepEqual(b.http[2], { method: "delete", path: "/x", init: undefined });
+  assert.deepEqual(b.http[5].init, { method: "PATCH" });
+  const namedUiCalls = b.uiCalls.filter(
+    (entry) => entry.method !== "node" && entry.method !== "root",
+  );
+  assert.deepEqual(namedUiCalls, [
+    { method: "find", args: [{ kind: "text" }] },
+    { method: "findDown", args: [1, "a", 2] },
+    { method: "dispatch", args: [2, "press", { x: 1 }] },
+    { method: "patchProps", args: ["m", { text: "x" }, { once: true }] },
+    { method: "update", args: [2, { text: "x" }] },
+  ]);
+  assert.deepEqual(b.dispatchCalls, [{ sig: "ready", payload: { v: 1 } }]);
+  assert.deepEqual(b.enqueueCalls, [{ sig: "ready", payload: { v: 2 } }]);
+  assert.deepEqual(b.localMessages, [
+    { channelId: "c", content: "hi", options: { author: "A" } },
+  ]);
+  assert.deepEqual(b.updateLocalCalls, [{ id: "m", channel_id: "c" }]);
+  assert.deepEqual(b.deleteLocalCalls, [{ channelId: "c", id: "m" }]);
+  assert.equal(b.commandListCalls, 1);
+  assert.deepEqual(
+    b.settingsCalls.map((entry) => entry.method),
+    ["requestRestart", "cancelRestart"],
+  );
+  assert.equal(b.storageData.k, undefined);
+  assert.equal(b.secretsData.n, undefined);
+  assert.deepEqual(b.storesCalls, [{ query: "select ?", args: ["a", 1] }]);
+  assert.deepEqual(
+    b.themeCalls.map((entry) => entry.method),
+    [
+      "supported",
+      "list",
+      "apply",
+      "setCss",
+      "reload",
+      "quickCss",
+      "clear",
+      "openThemesDir",
+      "params",
+      "setParam",
+    ],
+  );
+  assert.deepEqual(b.themeCalls.at(-1), {
+    method: "setParam",
+    args: ["dark", "accent", "#fff"],
+  });
+  assert.deepEqual(
+    b.spotifyCalls.map((entry) => entry.method),
+    ["keepPlayingInVoice", "keepActivityWhenIdle", "freeListenAlong"],
+  );
+  assert.deepEqual(
+    b.fontCalls.map((entry) => entry.method),
+    ["supported", "list", "set", "clear"],
+  );
+  assert.deepEqual(b.fontCalls[2], { method: "set", args: [{ main: "A" }] });
+  assert.equal(b.savedFiles.length, 2);
+  assert.ok(b.savedFiles[1].data instanceof Uint8Array);
+  assert.equal(b.nativeLoads.length, 2);
+  assert.deepEqual(b.nativeToolCalls, [
+    { id: 7, name: "f", arg: "{}" },
+    { id: 7, name: "g", arg: undefined },
+  ]);
+  assert.deepEqual(b.bridgeCalls, [[1, 2, { a: 1 }, "raw"]]);
+  assert.ok(b.logs.debug.some((line) => line.includes("LOG-DEBUG-MARKER")));
+  assert.ok(b.logs.info.some((line) => line.includes("LOG-INFO-MARKER")));
+  assert.ok(b.logs.warn.some((line) => line.includes("LOG-WARN-MARKER")));
+  assert.ok(b.logs.error.some((line) => line.includes("LOG-ERROR-MARKER")));
+  assert.equal(b.hereCalls, 1);
+  assert.ok(b.sleepCalls.includes(5));
+  assert.equal(b.fetchCalls.length, 1);
+  assert.deepEqual(results[results.length - 1], {
+    id: results[results.length - 1].id,
+    ok: true,
+    value: 2,
+  });
+  const platform = results[ops.findIndex((op) => op.args.path === "platform")];
+  assert.equal(platform.value, "linux");
+  const random = results[ops.findIndex((op) => op.args.path === "randomBytes")];
+  assert.deepEqual(random.value, {
+    $bytes_base64: Buffer.from([0xab, 0xab, 0xab, 0xab]).toString("base64"),
+  });
+  const storageGet = results[ops.findIndex((op) => op.args.path === "storage.get")];
+  assert.deepEqual(storageGet.value, { a: 1 });
+  const sealed = results[ops.findIndex((op) => op.args.path === "secrets.get")];
+  assert.equal(sealed.value, "v");
+  const spotify = results[ops.findIndex((op) => op.args.path === "spotify.keepPlayingInVoice")];
+  assert.equal(spotify.value, true);
+  b.unload();
+});
+
+test("FetchResponse modes handle JSON, text, empty and base64 bodies", async () => {
+  const b = await loaded();
+  const results = await runOps(b, [
+    { args: { path: "discord.get", args: ["/channels/1"] } },
+    {
+      args: { path: "discord.get", args: ["/channels/1"], response: "json" },
+    },
+    {
+      args: { path: "discord.get", args: ["/raw-text"] },
+    },
+    {
+      args: { path: "discord.get", args: ["/raw-text"], response: "text" },
+    },
+    {
+      args: { path: "discord.get", args: ["/empty"] },
+    },
+    {
+      args: { path: "discord.get", args: ["/channels/1"], response: "base64" },
+    },
+    { args: { path: "fetch", args: ["https://example.com"] } },
+    {
+      args: { path: "fetch", args: ["https://example.com/raw-text"], response: "text" },
+    },
+    {
+      args: { path: "fetch", args: ["https://example.com/empty"] },
+    },
+    {
+      args: { path: "fetch", args: ["https://example.com"], response: "base64" },
+    },
+  ]);
+  assert.ok(results.every((result) => result.ok));
+  assert.deepEqual(results[0].value, {
+    status: 200,
+    ok: true,
+    body: { id: "u1", username: "tester" },
+  });
+  assert.deepEqual(results[1].value, results[0].value);
+  assert.deepEqual(results[2].value, { status: 200, ok: true, body: "plain text" });
+  assert.deepEqual(results[3].value, { status: 200, ok: true, text: "plain text" });
+  assert.deepEqual(results[4].value, { status: 204, ok: true, body: null });
+  assert.equal(
+    results[5].value.bytes_base64,
+    Buffer.from('{"id":"u1","username":"tester"}').toString("base64"),
+  );
+  assert.deepEqual(results[6].value, { status: 200, ok: true, body: { ok: true } });
+  assert.deepEqual(results[7].value, { status: 200, ok: true, text: "plain text" });
+  assert.deepEqual(results[8].value, { status: 204, ok: true, body: null });
+  assert.equal(
+    results[9].value.bytes_base64,
+    Buffer.from('{"ok":true}').toString("base64"),
+  );
+  b.unload();
+});
+
+test("byte markers decode recursively and value encoding handles functions and undefined", async () => {
+  const b = await loaded();
+  const hi = Buffer.from("hi").toString("base64");
+  const bin = Buffer.from([0, 1]).toString("base64");
+  const results = await runOps(b, [
+    {
+      args: {
+        path: "discord.post",
+        args: [
+          "/c",
+          {
+            nested: { $bytes_base64: hi },
+            list: [{ $bytes_base64: bin }, "text"],
+          },
+          { headers: { A: "b" } },
+        ],
+      },
+    },
+    {
+      op: "eval",
+      args: {
+        code: "({ bytes: phoenix.randomBytes(2), fn: () => {}, nothing: undefined, bad: Infinity, list: [undefined, () => {}] })",
+      },
+    },
+    {
+      op: "eval",
+      args: {
+        code: "phoenix.ui.update(2, { text: 'x' })",
+      },
+    },
+  ]);
+  assert.ok(results.every((result) => result.ok), JSON.stringify(results));
+  const body = b.http[0].body;
+  assert.ok(body.nested instanceof Uint8Array);
+  assert.deepEqual([...body.nested], [104, 105]);
+  assert.ok(body.list[0] instanceof Uint8Array);
+  assert.deepEqual([...body.list[0]], [0, 1]);
+  assert.equal(body.list[1], "text");
+  assert.deepEqual(results[1].value, {
+    bytes: { $bytes_base64: Buffer.from([0xab, 0xab]).toString("base64") },
+    fn: true,
+    nothing: null,
+    bad: null,
+    list: [null, true],
+  });
+  assert.equal(results[2].value, null);
+  b.unload();
+});
+
+test("ui.tree handles from, depth, cap and missing nodes", async () => {
+  const b = await loaded();
+  const results = await runOps(b, [
+    { args: { path: "ui.tree", args: [3, 1] } },
+    { args: { path: "ui.tree", args: [null, 100] } },
+    { args: { path: "ui.tree", args: [999, 2] } },
+  ]);
+  assert.ok(results.every((result) => result.ok));
+  assert.deepEqual(results[0].value.map((node) => node.id), [3, 4]);
+  assert.deepEqual(results[1].value.map((node) => node.id), [1, 2, 3, 4]);
+  assert.deepEqual(results[2].value, []);
+  b.unload();
+});
+
+test("bad ops become plugin errors without crashing the loop", async () => {
+  const b = await loaded();
+  const results = await runOps(b, [
+    { args: { path: "nope.missing", args: [] } },
+    { args: { path: "phoenix.notAThing", args: [] } },
+    { args: { path: "phoenix.ui.setParam", args: [] }, tool: "phoenix" },
+    { args: { path: "phoenix.storage.get", args: "not-an-array" } },
+    {
+      args: {
+        path: "phoenix.storage.set",
+        args: ["k", { $bytes_base64: "!!!!" }],
+      },
+    },
+    { op: "eval", args: { code: 1 } },
+    { op: "nope", args: {} },
+  ]);
+  assert.deepEqual(
+    results.map((result) => result.ok),
+    [false, false, false, false, false, false, false],
+  );
+  assert.match(results[0].error, /phoenix\.nope\.missing is not available/);
+  assert.match(results[1].error, /phoenix\.phoenix\.notAThing is not available/);
+  assert.match(results[2].error, /phoenix\.phoenix\.ui\.setParam is not available/);
+  assert.match(results[3].error, /Op args must be an array/);
+  assert.match(results[4].error, /invalid base64/);
+  assert.match(results[5].error, /code must be a string/);
+  assert.match(results[6].error, /unknown op nope/);
+  b.unload();
 });

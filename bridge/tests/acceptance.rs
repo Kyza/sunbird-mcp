@@ -284,9 +284,552 @@ async fn invalid_arguments_are_tool_errors_and_unknown_tools_are_jsonrpc_errors(
         .unwrap()
         .contains("path"));
 
+    let reserved = call(
+        &client,
+        &base,
+        &session,
+        &version,
+        "secrets",
+        json!({"method": "get", "name": "sunbird-mcp-key-x"}),
+    )
+    .await;
+    assert_eq!(reserved["result"]["isError"], true, "{reserved}");
+    assert!(reserved["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap()
+        .contains("reserved prefix"));
+
     let unknown = call(&client, &base, &session, &version, "nope", json!({})).await;
     assert!(unknown["error"]["message"]
         .as_str()
         .unwrap()
         .contains("unknown tool: nope"));
+}
+
+#[tokio::test]
+async fn every_tool_method_relays_its_op_through_the_chain() {
+    let (base, state) = start().await;
+    let client = reqwest::Client::new();
+    let (session, version) = mcp_session(&client, &base).await;
+
+    let sha = "ab".repeat(32);
+    let cases: Vec<(&str, Value, &str, Value, Option<&str>)> = vec![
+        (
+            "discord",
+            json!({"method": "authorize", "options": {"clientId": "1", "redirectUri": "https://x"}}),
+            "discord.authorize",
+            json!([{"clientId": "1", "redirectUri": "https://x"}]),
+            None,
+        ),
+        (
+            "discord",
+            json!({"method": "me"}),
+            "discord.me",
+            json!([]),
+            None,
+        ),
+        (
+            "discord",
+            json!({"method": "voice", "action": "toggleMute"}),
+            "discord.voice",
+            json!(["toggleMute"]),
+            None,
+        ),
+        (
+            "discord",
+            json!({"method": "request", "path": "/users/@me"}),
+            "discord.request",
+            json!(["/users/@me"]),
+            None,
+        ),
+        (
+            "discord",
+            json!({"method": "get", "path": "/channels/1", "init": {"headers": {"A": "b"}}}),
+            "discord.get",
+            json!(["/channels/1", {"headers": {"A": "b"}}]),
+            None,
+        ),
+        (
+            "discord",
+            json!({"method": "delete", "path": "/x", "response": "text"}),
+            "discord.delete",
+            json!(["/x"]),
+            Some("text"),
+        ),
+        (
+            "discord",
+            json!({"method": "post", "path": "/c", "body": {"content": "hi"}}),
+            "discord.post",
+            json!(["/c", {"content": "hi"}]),
+            None,
+        ),
+        (
+            "discord",
+            json!({"method": "put", "path": "/c", "init": {"method": "PUT", "body_base64": "aGk="}}),
+            "discord.put",
+            json!(["/c", null, {"method": "PUT", "body": {"$bytes_base64": "aGk="}}]),
+            None,
+        ),
+        (
+            "discord",
+            json!({"method": "patch", "path": "/c", "body": "x", "init": {"headers": {"H": "1"}}}),
+            "discord.patch",
+            json!(["/c", "x", {"headers": {"H": "1"}}]),
+            None,
+        ),
+        ("ui", json!({"method": "root"}), "ui.root", json!([]), None),
+        (
+            "ui",
+            json!({"method": "node", "id": 7}),
+            "ui.node",
+            json!([7]),
+            None,
+        ),
+        (
+            "ui",
+            json!({"method": "find", "match": {"kind": "text"}}),
+            "ui.find",
+            json!([{"kind": "text"}]),
+            None,
+        ),
+        (
+            "ui",
+            json!({"method": "findDown", "root": 1, "match": "a", "maxDepth": 2}),
+            "ui.findDown",
+            json!([1, "a", 2]),
+            None,
+        ),
+        (
+            "ui",
+            json!({"method": "dispatch", "node": 2, "event": "press", "payload": {"x": 1}}),
+            "ui.dispatch",
+            json!([2, "press", {"x": 1}]),
+            None,
+        ),
+        (
+            "ui",
+            json!({"method": "patchProps", "match": "m", "patch": {"text": "x"}, "options": {"once": true}}),
+            "ui.patchProps",
+            json!(["m", {"text": "x"}, {"once": true}]),
+            None,
+        ),
+        (
+            "ui",
+            json!({"method": "update", "node": 2, "props": {"text": "x"}}),
+            "ui.update",
+            json!([2, {"text": "x"}]),
+            None,
+        ),
+        (
+            "ui",
+            json!({"method": "tree", "from": 1, "depth": 2}),
+            "ui.tree",
+            json!([1, 2]),
+            None,
+        ),
+        (
+            "messages",
+            json!({"method": "addLocal", "channelId": "c", "content": "hi", "options": {"author": "A"}}),
+            "messages.addLocal",
+            json!(["c", "hi", {"author": "A"}]),
+            None,
+        ),
+        (
+            "messages",
+            json!({"method": "updateLocal", "message": {"id": "m", "channel_id": "c"}}),
+            "messages.updateLocal",
+            json!([{"id": "m", "channel_id": "c"}]),
+            None,
+        ),
+        (
+            "messages",
+            json!({"method": "deleteLocal", "channelId": "c", "id": "m"}),
+            "messages.deleteLocal",
+            json!(["c", "m"]),
+            None,
+        ),
+        (
+            "gateway",
+            json!({"method": "dispatch", "sig": "ready", "payload": {"v": 1}}),
+            "dispatch",
+            json!(["ready", {"v": 1}]),
+            None,
+        ),
+        (
+            "gateway",
+            json!({"method": "enqueue", "sig": "ready", "payload": {}}),
+            "enqueue",
+            json!(["ready", {}]),
+            None,
+        ),
+        (
+            "commands",
+            json!({"method": "list"}),
+            "commands.list",
+            json!([]),
+            None,
+        ),
+        (
+            "settings",
+            json!({"method": "requestRestart"}),
+            "settings.requestRestart",
+            json!([]),
+            None,
+        ),
+        (
+            "settings",
+            json!({"method": "cancelRestart"}),
+            "settings.cancelRestart",
+            json!([]),
+            None,
+        ),
+        (
+            "storage",
+            json!({"method": "get", "key": "k"}),
+            "storage.get",
+            json!(["k"]),
+            None,
+        ),
+        (
+            "storage",
+            json!({"method": "set", "key": "k", "value": {"a": 1}}),
+            "storage.set",
+            json!(["k", {"a": 1}]),
+            None,
+        ),
+        (
+            "storage",
+            json!({"method": "delete", "key": "k"}),
+            "storage.delete",
+            json!(["k"]),
+            None,
+        ),
+        (
+            "storage",
+            json!({"method": "keys"}),
+            "storage.keys",
+            json!([]),
+            None,
+        ),
+        (
+            "secrets",
+            json!({"method": "get", "name": "n"}),
+            "secrets.get",
+            json!(["n"]),
+            None,
+        ),
+        (
+            "secrets",
+            json!({"method": "set", "name": "n", "value": "v"}),
+            "secrets.set",
+            json!(["n", "v"]),
+            None,
+        ),
+        (
+            "secrets",
+            json!({"method": "delete", "name": "n"}),
+            "secrets.delete",
+            json!(["n"]),
+            None,
+        ),
+        (
+            "stores",
+            json!({"method": "sql", "query": "select ?", "args": ["a", 1]}),
+            "stores.sql",
+            json!(["select ?", "a", 1]),
+            None,
+        ),
+        (
+            "themes",
+            json!({"method": "supported"}),
+            "themes.supported",
+            json!([]),
+            None,
+        ),
+        (
+            "themes",
+            json!({"method": "list"}),
+            "themes.list",
+            json!([]),
+            None,
+        ),
+        (
+            "themes",
+            json!({"method": "apply", "id": "dark"}),
+            "themes.apply",
+            json!(["dark"]),
+            None,
+        ),
+        (
+            "themes",
+            json!({"method": "setCss", "css": "a{}"}),
+            "themes.setCss",
+            json!(["a{}"]),
+            None,
+        ),
+        (
+            "themes",
+            json!({"method": "reload"}),
+            "themes.reload",
+            json!([]),
+            None,
+        ),
+        (
+            "themes",
+            json!({"method": "quickCss"}),
+            "themes.quickCss",
+            json!([]),
+            None,
+        ),
+        (
+            "themes",
+            json!({"method": "clear"}),
+            "themes.clear",
+            json!([]),
+            None,
+        ),
+        (
+            "themes",
+            json!({"method": "openThemesDir"}),
+            "themes.openThemesDir",
+            json!([]),
+            None,
+        ),
+        (
+            "themes",
+            json!({"method": "params", "id": "dark"}),
+            "themes.params",
+            json!(["dark"]),
+            None,
+        ),
+        (
+            "themes",
+            json!({"method": "setParam", "id": "dark", "name": "accent", "value": "#fff"}),
+            "themes.setParam",
+            json!(["dark", "accent", "#fff"]),
+            None,
+        ),
+        (
+            "spotify",
+            json!({"method": "keepPlayingInVoice"}),
+            "spotify.keepPlayingInVoice",
+            json!([]),
+            None,
+        ),
+        (
+            "spotify",
+            json!({"method": "keepActivityWhenIdle"}),
+            "spotify.keepActivityWhenIdle",
+            json!([]),
+            None,
+        ),
+        (
+            "spotify",
+            json!({"method": "freeListenAlong"}),
+            "spotify.freeListenAlong",
+            json!([]),
+            None,
+        ),
+        (
+            "fonts",
+            json!({"method": "supported"}),
+            "fonts.supported",
+            json!([]),
+            None,
+        ),
+        (
+            "fonts",
+            json!({"method": "list"}),
+            "fonts.list",
+            json!([]),
+            None,
+        ),
+        (
+            "fonts",
+            json!({"method": "set", "fonts": {"main": "A"}}),
+            "fonts.set",
+            json!([{"main": "A"}]),
+            None,
+        ),
+        (
+            "fonts",
+            json!({"method": "clear"}),
+            "fonts.clear",
+            json!([]),
+            None,
+        ),
+        (
+            "files",
+            json!({"method": "saveAs", "suggested": "a.txt", "data": "hi"}),
+            "files.saveAs",
+            json!(["a.txt", "hi"]),
+            None,
+        ),
+        (
+            "files",
+            json!({"method": "saveAs", "suggested": "a.bin", "data": {"$bytes_base64": "AAE="}}),
+            "files.saveAs",
+            json!(["a.bin", {"$bytes_base64": "AAE="}]),
+            None,
+        ),
+        (
+            "native",
+            json!({"method": "load", "url": "https://x/y.so", "sha256": sha}),
+            "native.load",
+            json!(["https://x/y.so", sha]),
+            None,
+        ),
+        (
+            "native",
+            json!({"method": "call", "library": 7, "name": "f", "arg": "{}"}),
+            "native.call",
+            json!([7, "f", "{}"]),
+            None,
+        ),
+        (
+            "bridge",
+            json!({"method": "invoke", "moduleId": 1, "methodId": 2, "args": {"a": 1}, "body": "raw"}),
+            "bridge.invoke",
+            json!([1, 2, {"a": 1}, "raw"]),
+            None,
+        ),
+        (
+            "log",
+            json!({"method": "debug", "args": ["a", 1]}),
+            "log.debug",
+            json!(["a", 1]),
+            None,
+        ),
+        (
+            "log",
+            json!({"method": "info", "args": ["a", 1]}),
+            "log.info",
+            json!(["a", 1]),
+            None,
+        ),
+        (
+            "log",
+            json!({"method": "warn", "args": ["a", 1]}),
+            "log.warn",
+            json!(["a", 1]),
+            None,
+        ),
+        (
+            "log",
+            json!({"method": "error", "args": ["a", 1]}),
+            "log.error",
+            json!(["a", 1]),
+            None,
+        ),
+        (
+            "phoenix",
+            json!({"method": "platform"}),
+            "platform",
+            json!([]),
+            None,
+        ),
+        (
+            "phoenix",
+            json!({"method": "here"}),
+            "here",
+            json!([]),
+            None,
+        ),
+        (
+            "phoenix",
+            json!({"method": "randomBytes", "length": 8}),
+            "randomBytes",
+            json!([8]),
+            None,
+        ),
+        (
+            "phoenix",
+            json!({"method": "sleep", "ms": 5}),
+            "sleep",
+            json!([5]),
+            None,
+        ),
+        (
+            "fetch",
+            json!({"url": "https://example.com", "init": {"method": "POST", "body": "x"}, "response": "base64"}),
+            "fetch",
+            json!(["https://example.com", {"method": "POST", "body": "x"}]),
+            Some("base64"),
+        ),
+    ];
+
+    for (tool, arguments, expected_path, expected_args, expected_response) in cases {
+        let chain = state.chain.clone();
+        let tool_name = tool.to_string();
+        let path = expected_path.to_string();
+        let args = expected_args.clone();
+        let response = expected_response.map(str::to_string);
+        let plugin = tokio::spawn(async move {
+            loop {
+                if let Some(op) = chain.poll().await {
+                    assert_eq!(op.tool, tool_name, "{tool_name} {path}");
+                    assert_eq!(op.op, "call", "{tool_name} {path}");
+                    assert_eq!(op.args["path"], path, "{tool_name} {path}");
+                    assert_eq!(op.args["args"], args, "{tool_name} {path}");
+                    match response {
+                        Some(mode) => assert_eq!(op.args["response"], mode, "{tool_name} {path}"),
+                        None => assert!(op.args.get("response").is_none(), "{tool_name} {path}"),
+                    }
+                    chain
+                        .complete(OpResult {
+                            id: op.id,
+                            ok: true,
+                            value: Some(json!({"relayed": path})),
+                            error: None,
+                        })
+                        .await;
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        });
+
+        let called = call(&client, &base, &session, &version, tool, arguments).await;
+        plugin.await.unwrap();
+        assert_eq!(called["result"]["isError"], false, "{tool} {called}");
+        let text = called["result"]["content"][0]["text"].as_str().unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(text).unwrap(),
+            json!({"relayed": expected_path}),
+            "{tool} {expected_path}"
+        );
+    }
+
+    let chain = state.chain.clone();
+    let plugin = tokio::spawn(async move {
+        loop {
+            if let Some(op) = chain.poll().await {
+                assert_eq!(op.tool, "eval");
+                assert_eq!(op.op, "eval");
+                assert_eq!(op.args, json!({"code": "1 + 1"}));
+                chain
+                    .complete(OpResult {
+                        id: op.id,
+                        ok: true,
+                        value: Some(json!(2)),
+                        error: None,
+                    })
+                    .await;
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    });
+    let called = call(
+        &client,
+        &base,
+        &session,
+        &version,
+        "eval",
+        json!({"code": "1 + 1"}),
+    )
+    .await;
+    plugin.await.unwrap();
+    assert_eq!(called["result"]["isError"], false, "{called}");
+    assert_eq!(called["result"]["content"][0]["text"], "2");
 }

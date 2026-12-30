@@ -107,14 +107,16 @@ The server is bound to `127.0.0.1` only. `GET /health` also requires the key and
 
 One Tool per Sunbird `phoenix` namespace. Multi-method Tools take a `method` field (the exact JS
 method name) plus the JS API's named arguments; callbacks/hooks and UI chrome are not mirrored (use
-`eval`). The full registry, argument validation and timeouts are in `bridge/src/tools.rs`.
+`eval`; `PROTOCOL.md` lists every eval-only member). The full registry, argument validation and
+timeouts are in `bridge/src/tools.rs`. `bridge/tests/phoenix_inventory.rs` cross-checks that registry
+against `reference/phoenix.d.ts` so new or renamed methods and parameters fail the test suite.
 
 | Tool | Methods |
 |---|---|
 | `discord` | `authorize`, `me`, `voice`, `request`, `get`, `delete`, `post`, `put`, `patch` |
-| `ui` | `root`, `node`, `find`, `findDown`, `dispatch`, `patchProps`, `update`, `tree` (MCP helper) |
+| `ui` | `root`, `node`, `find`, `findDown`, `dispatch`, `patchProps`, `update(node, props)`, `tree(from?, depth?)` (MCP helper; depth defaults to 4, capped at 10) |
 | `messages` | `addLocal`, `updateLocal`, `deleteLocal` |
-| `gateway` | `dispatch`, `enqueue` |
+| `gateway` | `dispatch`, `enqueue` (top-level `phoenix.dispatch` / `phoenix.enqueue`) |
 | `commands` | `list` |
 | `settings` | `requestRestart`, `cancelRestart` |
 | `storage` | `get`, `set`, `delete`, `keys` |
@@ -127,7 +129,7 @@ method name) plus the JS API's named arguments; callbacks/hooks and UI chrome ar
 | `native` | `load`, `call` |
 | `bridge` | `invoke` |
 | `log` | `debug`, `info`, `warn`, `error` |
-| `phoenix` | `platform`, `here`, `randomBytes`, `sleep` |
+| `phoenix` | `platform` (value), `here`, `randomBytes`, `sleep` |
 | `fetch` | `phoenix.fetch(url, init?)` (not a namespace; args `url`, `init`, `response`) |
 | `eval` | **Runs arbitrary JS in the plugin with full `phoenix` access — escape hatch** |
 

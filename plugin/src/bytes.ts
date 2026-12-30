@@ -24,22 +24,23 @@ export function base64Encode(bytes: Uint8Array): string {
 export function base64Decode(text: string): Uint8Array {
   const clean = text.replace(/\s+/g, "");
   if (clean.length % 4 !== 0) throw new Error("invalid base64: length is not a multiple of 4");
+  if (clean.length === 0) return new Uint8Array(0);
   let padding = 0;
   if (clean.endsWith("==")) padding = 2;
   else if (clean.endsWith("=")) padding = 1;
+  const dataLength = clean.length - padding;
+  for (let i = 0; i < dataLength; i++) {
+    if (LOOKUP[clean[i]] === undefined) throw new Error("invalid base64 character");
+  }
+  for (let i = dataLength; i < clean.length; i++) {
+    if (clean[i] !== "=") throw new Error("invalid base64 padding");
+  }
   const out = new Uint8Array((clean.length / 4) * 3 - padding);
   let pos = 0;
   for (let i = 0; i < clean.length; i += 4) {
-    const isLast = i + 4 === clean.length;
     const chars = [clean[i], clean[i + 1], clean[i + 2], clean[i + 3]];
     for (let j = 0; j < 4; j++) {
-      const ch = chars[j];
-      if (ch === "=") {
-        if (!isLast || (j !== 2 && j !== 3)) throw new Error("invalid base64 padding");
-        chars[j] = "A";
-      } else if (LOOKUP[ch] === undefined) {
-        throw new Error("invalid base64 character");
-      }
+      if (chars[j] === "=") chars[j] = "A";
     }
     const n =
       (LOOKUP[chars[0]] << 18) |

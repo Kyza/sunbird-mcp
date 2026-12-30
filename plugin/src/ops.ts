@@ -1,11 +1,6 @@
 // The Ops the plugin implements: one call into the `phoenix` JS API, or an eval.
 // The bridge owns the Tool registry and validates every path before it builds an Op.
-import {
-  base64Encode,
-  decodeByteMarkers,
-  encodeValue,
-  jsonSafe,
-} from "./bytes";
+import { base64Encode, decodeByteMarkers, encodeValue } from "./bytes";
 
 // `phoenix` must stay in scope for the eval'd code, and the bundle itself has it only as the
 // Function("phoenix", code) parameter, so pass it in rather than relying on a global.
@@ -69,13 +64,21 @@ function target(path: string): { owner: unknown; fn: (...args: any[]) => unknown
   }
   const fn = owner[parts[parts.length - 1]];
   if (typeof fn !== "function") {
-    throw new Error(`phoenix.${path} is not available`);
+    if (fn === undefined) {
+      throw new Error(`phoenix.${path} is not available`);
+    }
+    // Some Api members are values, not functions (for example phoenix.platform).
+    return { owner: null, fn: () => fn };
   }
   return { owner, fn };
 }
 
 async function call(path: string, rawArgs: unknown, responseMode?: unknown): Promise<unknown> {
-  const args = decodeByteMarkers(rawArgs ?? []);
+  const raw = rawArgs ?? [];
+  if (!Array.isArray(raw)) {
+    throw new Error("Op args must be an array");
+  }
+  const args = decodeByteMarkers(raw);
   const { owner, fn } = target(path);
   const value = await fn.apply(owner, args as unknown[]);
   if (isFetchResponse(value)) {
@@ -96,6 +99,9 @@ export async function run(op: string, args: any): Promise<unknown> {
       return call(String(args.path), args.args, args.response);
     case "eval":
     case "discord_eval": // earlier name, kept for eval Ops queued across a plugin reload
+      if (typeof args.code !== "string") {
+        throw new Error("Op eval code must be a string");
+      }
       return encodeValue(await evaluate(phoenix, args.code));
   }
   throw new Error(`unknown op ${op}`);
