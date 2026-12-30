@@ -321,14 +321,13 @@ export const settings = phoenix.settings.define({
   },
   port: {
     type: "number",
-    min: 0,
-    max: 65535,
     default: 8787,
     title: "Bridge Port",
     description:
-      "The Loopback Port For /mcp and /health. Use 0 For An Ephemeral Port; Clients Must Then Be Pointed At The Reported URL After Every Restart.",
+      "The Loopback Port For /mcp and /health, From 0 To 65535. Use 0 For An Ephemeral Port; Clients Must Then Be Pointed At The Reported URL After Every Restart.",
     onChange: (value: number) => {
       const port = setBridgePort(Number(value));
+      if (port === null) return;
       phoenix.log.info(
         port === 0
           ? "sunbird-mcp: bridge port set to 0 (ephemeral); restarting the native bridge"

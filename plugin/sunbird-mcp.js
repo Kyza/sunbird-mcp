@@ -954,7 +954,7 @@
       phoenix.log.warn(
         `sunbird-mcp: ignoring invalid bridge port ${String(port)}; keeping ${bridgePort}`
       );
-      return bridgePort;
+      return null;
     }
     bridgePort = port;
     return bridgePort;
@@ -1417,13 +1417,12 @@ Verifier ${record.verifier.slice(0, 16)}\u2026`
     },
     port: {
       type: "number",
-      min: 0,
-      max: 65535,
       default: 8787,
       title: "Bridge Port",
-      description: "The Loopback Port For /mcp and /health. Use 0 For An Ephemeral Port; Clients Must Then Be Pointed At The Reported URL After Every Restart.",
+      description: "The Loopback Port For /mcp and /health, From 0 To 65535. Use 0 For An Ephemeral Port; Clients Must Then Be Pointed At The Reported URL After Every Restart.",
       onChange: (value) => {
         const port = setBridgePort(Number(value));
+        if (port === null) return;
         phoenix.log.info(
           port === 0 ? "sunbird-mcp: bridge port set to 0 (ephemeral); restarting the native bridge" : `sunbird-mcp: bridge port set to ${port}; restarting the native bridge`
         );

@@ -53,8 +53,8 @@ test("the settings are key generation, listing, renaming and bridge restart, wit
   assert.equal(b.schema.show_keys.title, "Show API Keys");
   assert.equal(b.schema.port.type, "number");
   assert.equal(b.schema.port.default, 8787);
-  assert.equal(b.schema.port.min, 0);
-  assert.equal(b.schema.port.max, 65535);
+  assert.equal(b.schema.port.min, undefined);
+  assert.equal(b.schema.port.max, undefined);
   assert.equal(b.schema.port.title, "Bridge Port");
   assert.equal(b.schema.restart_bridge.title, "Restart Bridge");
   assert.equal(Object.values(b.schema).filter((setting) => setting.type === "switch").length, 0);
@@ -71,6 +71,12 @@ test("the settings are key generation, listing, renaming and bridge restart, wit
 test("the port setting restarts the bridge on a fixed port or an ephemeral one", async () => {
   const b = await loaded();
   assert.equal(b.startConfig.port, 8787);
+
+  const callsBefore = b.calls.length;
+  b.schema.port.onChange(-1);
+  await settle();
+  assert.equal(b.calls.length, callsBefore, "an invalid port does not restart the bridge");
+  assert.match(b.logs.warn.join("\n"), /ignoring invalid bridge port -1; keeping 8787/);
 
   b.schema.port.onChange(9123);
   await waitFor(() => b.startConfig.port === 9123);

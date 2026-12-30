@@ -18,13 +18,13 @@ let stopped = false;
 let generation = 0;
 let failures = 0;
 
-/** Sets the port the native bridge binds; 0 asks the OS for an ephemeral port. */
-export function setBridgePort(port: number): number {
+/** Sets the port the native bridge binds; 0 asks the OS for an ephemeral port. Returns null if invalid. */
+export function setBridgePort(port: number): number | null {
   if (!Number.isInteger(port) || port < 0 || port > 65535) {
     phoenix.log.warn(
       `sunbird-mcp: ignoring invalid bridge port ${String(port)}; keeping ${bridgePort}`,
     );
-    return bridgePort;
+    return null;
   }
   bridgePort = port;
   return bridgePort;
