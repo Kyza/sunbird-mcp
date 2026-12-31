@@ -410,7 +410,8 @@ async fn every_mcp_request_and_tool_call_is_logged_to_sunbird() {
         joined.contains("mcp http GET /health -> 401 unauthorized"),
         "{joined}"
     );
-    assert!(joined.contains("mcp http POST /mcp -> 200"), "{joined}");
+    assert!(joined.contains(r#"mcp http POST /mcp -> 200"#), "{joined}");
+    assert!(joined.contains(r#"key="test""#), "{joined}");
     assert!(joined.contains("mcp tools/list -> 19 tools"), "{joined}");
     assert!(
         joined.contains(r#"mcp tools/call discord arguments={"method":"get","path":"/users/@me"}"#),

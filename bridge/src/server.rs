@@ -101,19 +101,17 @@ fn bearer(headers: &HeaderMap) -> Option<&str> {
     (!token.is_empty()).then_some(token)
 }
 
-fn authorized(state: &AppState, headers: &HeaderMap) -> bool {
-    let Some(token) = bearer(headers) else {
-        return false;
-    };
+fn authorized_key(state: &AppState, headers: &HeaderMap) -> Option<String> {
+    let token = bearer(headers)?;
     let keys = state.keys.read().unwrap_or_else(PoisonError::into_inner);
-    auth::verify(&keys, token).is_some()
+    auth::verify(&keys, token)
 }
 
 async fn require_key(State(state): State<Arc<AppState>>, request: Request, next: Next) -> Response {
     let method = request.method().clone();
     let path = request.uri().path().to_string();
     let started = Instant::now();
-    if !authorized(&state, request.headers()) {
+    let Some(key_name) = authorized_key(&state, request.headers()) else {
         native::log_warn(&format!("mcp http {method} {path} -> 401 unauthorized"));
         return (
             StatusCode::UNAUTHORIZED,
@@ -121,10 +119,10 @@ async fn require_key(State(state): State<Arc<AppState>>, request: Request, next:
             Json(serde_json::json!({"error": "unauthorized"})),
         )
             .into_response();
-    }
+    };
     let response = next.run(request).await;
     native::log_info(&format!(
-        "mcp http {method} {path} -> {} ({} ms)",
+        "mcp http {method} {path} -> {} ({} ms) key={key_name:?}",
         response.status().as_u16(),
         started.elapsed().as_millis()
     ));
@@ -242,11 +240,11 @@ mod tests {
         );
         let mut headers = HeaderMap::new();
         headers.insert(header::AUTHORIZATION, "Bearer good-key".parse().unwrap());
-        assert!(authorized(&state, &headers));
+        assert_eq!(authorized_key(&state, &headers), Some("hermes".into()));
         headers.insert(header::AUTHORIZATION, "Bearer bad-key".parse().unwrap());
-        assert!(!authorized(&state, &headers));
+        assert_eq!(authorized_key(&state, &headers), None);
         headers.remove(header::AUTHORIZATION);
-        assert!(!authorized(&state, &headers));
+        assert_eq!(authorized_key(&state, &headers), None);
     }
 
     #[test]
@@ -254,9 +252,9 @@ mod tests {
         let state = AppState::new(8787, Vec::new());
         let mut headers = HeaderMap::new();
         headers.insert(header::AUTHORIZATION, "Bearer anything".parse().unwrap());
-        assert!(!authorized(&state, &headers));
+        assert_eq!(authorized_key(&state, &headers), None);
         headers.remove(header::AUTHORIZATION);
-        assert!(!authorized(&state, &headers));
+        assert_eq!(authorized_key(&state, &headers), None);
     }
 
     #[tokio::test]

@@ -94,7 +94,7 @@ Both endpoints are behind the Bearer check and bound to `127.0.0.1` only.
 Every MCP call is mirrored into Sunbird's plugin log (and therefore DevTools) through the native
 `Api.log` callback Sunbird passes to `sunbird_native_init`:
 
-- Every HTTP request to `/mcp` or `/health` logs `mcp http <METHOD> <path> -> <status> (<ms> ms)`;
+- Every HTTP request to `/mcp` or `/health` logs `mcp http <METHOD> <path> -> <status> (<ms> ms) key="<name>"`;
   a refused request logs `mcp http <METHOD> <path> -> 401 unauthorized` as a warning.
 - `tools/list` logs `mcp tools/list -> <n> tools`.
 - `tools/call` logs `mcp tools/call <tool> arguments=<full arguments JSON>` before execution, then
