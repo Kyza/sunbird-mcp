@@ -110,7 +110,10 @@ fn method_prop(methods: &[&str]) -> Value {
 }
 
 fn eval_schema_prop() -> Value {
-    json!({"type": "string", "description": "JavaScript to evaluate in the plugin, with `phoenix` in scope"})
+    json!({
+        "type": "string",
+        "description": "JavaScript expression to evaluate in the plugin, with `phoenix` in scope. The expression's value is returned. Use an IIFE for statements or `return`, e.g. `(() => { const keys = Object.keys(phoenix.discord); return keys; })()`."
+    })
 }
 
 fn schema(properties: Value, required: &[&str]) -> Arc<JsonObject> {
@@ -358,7 +361,7 @@ pub fn all() -> Vec<Tool> {
         ),
         Tool::new(
             "eval",
-            "SECURITY: runs arbitrary JavaScript inside the Sunbird plugin with full phoenix access and the user's signed-in Discord session. This is the escape hatch for anything the other Tools do not expose. Destructive and unrestricted.",
+            "SECURITY: runs arbitrary JavaScript inside the Sunbird plugin with full phoenix access and the user's signed-in Discord session. This is the escape hatch for anything the other Tools do not expose. `code` is evaluated as an expression with `phoenix` in scope and its value is returned; wrap statements or `return` in an IIFE, e.g. `(() => { return 1; })()`. Destructive and unrestricted.",
             schema(json!({"code": eval_schema_prop()}), &["code"]),
         )
         .with_annotations(ToolAnnotations::new().destructive(true)),
@@ -1585,12 +1588,16 @@ mod tests {
         assert_eq!((spec.op, spec.args), ("eval", json!({"code": "1 + 1"})));
         let eval = all().into_iter().find(|tool| tool.name == "eval").unwrap();
         assert_eq!(eval.annotations.unwrap().destructive_hint, Some(true));
-        assert!(eval
-            .description
-            .as_deref()
-            .unwrap()
-            .to_lowercase()
-            .contains("arbitrary"));
+        let description = eval.description.as_deref().unwrap().to_lowercase();
+        assert!(description.contains("arbitrary"));
+        assert!(description.contains("expression"));
+        assert!(description.contains("iife"));
+        let code = &eval.input_schema["properties"]["code"];
+        assert_eq!(code["type"], "string");
+        let code_description = code["description"].as_str().unwrap().to_lowercase();
+        assert!(code_description.contains("expression"));
+        assert!(code_description.contains("return"));
+        assert!(code_description.contains("iife"));
     }
 
     #[test]

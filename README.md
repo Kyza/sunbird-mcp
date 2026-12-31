@@ -82,7 +82,7 @@ One MCP Tool per Sunbird `phoenix` namespace, plus `eval`. Multi-method Tools ta
 | `themes` / `spotify` / `fonts` | appearance APIs |
 | `files` / `native` / `bridge` | file save dialog, native libraries, Android host bridge |
 | `log` / `phoenix` / `fetch` | logging, `platform`, `here`, `randomBytes`, `sleep`, external HTTP |
-| `eval` | **Escape hatch:** arbitrary JS with full `phoenix` access |
+| `eval` | **Escape hatch:** arbitrary JS expression with full `phoenix` access; wrap statements or `return` in an IIFE |
 
 Bytes are passed as `{"$bytes_base64": "..."}`. `discord.*` and `fetch` return `{status, ok, body}` by default, or `response: "text" | "base64"`.
 

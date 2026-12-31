@@ -1044,7 +1044,7 @@
     try {
       libraryId = await phoenix.native.load(
         "https://github.com/sunbird-mcp/sunbird-mcp/releases/latest/download/libsunbird_mcp.so",
-        "745ee77b8edb6f7ee1d533ae3e5b6e2df147f48cdb775940abb910fcd5bb11f4"
+        "ccd887c129df4697fa35933428112ea2a1e96b3bb35400b279758a04ba6e4f3f"
       );
       if (stopped) {
         try {

@@ -53,7 +53,7 @@ How a `FetchResponse` (`discord.*` HTTP methods and `fetch`) is encoded in the T
 _Avoid_: output format, encoding
 
 **Eval**:
-The `eval` Tool that runs arbitrary JavaScript inside the Plugin with full `phoenix` access and the user's session. It is the escape hatch for callback/hook registration, UI chrome and anything the Namespace Tools do not mirror.
+The `eval` Tool that runs arbitrary JavaScript inside the Plugin with full `phoenix` access and the user's session. Its `code` is evaluated as an expression and its value is returned; statements or `return` need an IIFE such as `(() => { ...; return value; })()`. It is the escape hatch for callback/hook registration, UI chrome and anything the Namespace Tools do not mirror.
 _Avoid_: shell, console, exec
 
 **Session call**:

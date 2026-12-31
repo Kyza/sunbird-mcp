@@ -134,7 +134,7 @@ exact method enums, required arguments, validation and timeouts.
 | `log` | `debug(...args)`, `info(...args)`, `warn(...args)`, `error(...args)` (arguments are the `args` array) |
 | `phoenix` | `platform` (value, not a function), `here()`, `randomBytes(length)`, `sleep(ms)` |
 | `fetch` | `phoenix.fetch(url, init?)` — arguments `url`, optional `init`, optional `response` |
-| `eval` | `{code}` — runs JavaScript with `phoenix` in scope; escape hatch, bypasses every convention below |
+| `eval` | `{code}` — evaluates a JavaScript expression with `phoenix` in scope and returns its value; use an IIFE such as `(() => { ...; return value; })()` for statements or `return`; escape hatch, bypasses every convention below |
 
 #### Eval-only members
 

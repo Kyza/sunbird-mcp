@@ -729,6 +729,64 @@ test("eval runs JS with phoenix in scope and reports a throw as an error", async
   b.unload();
 });
 
+test("eval returns an expression value and supports statements through an IIFE", async () => {
+  const b = await loaded();
+  const results = await runOps(b, [
+    { op: "eval", args: { code: "phoenix.platform" } },
+    {
+      op: "eval",
+      args: {
+        code: "(() => { const keys = Object.keys(phoenix.discord); return keys; })()",
+      },
+    },
+    { op: "eval", args: { code: "return 1" } },
+  ]);
+  assert.deepEqual(results.map((r) => r.ok), [true, true, false]);
+  assert.equal(results[0].value, "linux");
+  assert.deepEqual(results[1].value, [
+    "request",
+    "get",
+    "post",
+    "put",
+    "patch",
+    "delete",
+    "me",
+    "voice",
+    "authorize",
+  ]);
+  assert.match(results[2].error, /return/i);
+  b.unload();
+});
+
+test("scalar results keep their JSON types without double encoding", async () => {
+  const b = await loaded();
+  const results = await runOps(b, [
+    { tool: "phoenix", args: { path: "platform", args: [] } },
+    { tool: "themes", args: { path: "themes.supported", args: [] } },
+  ]);
+  assert.deepEqual(results.map((r) => r.ok), [true, true]);
+  assert.equal(typeof results[0].value, "string");
+  assert.equal(results[0].value, "linux");
+  assert.equal(typeof results[1].value, "boolean");
+  assert.equal(results[1].value, true);
+
+  const posted = b.calls
+    .filter((call) => call.name === "sunbird_mcp_result")
+    .map((call) => {
+      const reply = JSON.parse(call.arg);
+      return reply.value;
+    });
+  assert.deepEqual(posted.slice(0, 2), ["linux", true]);
+
+  const raw = b.calls
+    .filter((call) => call.name === "sunbird_mcp_result")
+    .slice(0, 2)
+    .map((call) => call.arg);
+  assert.match(raw[0], /"value":"linux"/);
+  assert.match(raw[1], /"value":true/);
+  b.unload();
+});
+
 test("byte markers reach the JS API as Uint8Array and response modes pick text/bytes", async () => {
   const b = await loaded();
   const bytesMarker = { $bytes_base64: Buffer.from("hi").toString("base64") };
