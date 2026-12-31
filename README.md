@@ -7,13 +7,17 @@ A [Sunbird](https://sunbird.tools) plugin loads a native bridge inside Discord a
 
 Requirements: Sunbird **v0.8.9+** and Discord running.
 
-1. **Download `sunbird-mcp.js`** from the [latest release](../../releases/latest).
+1. **Install the plugin in Discord** from its HTTPS link: User Settings → **Sunbird** → custom plugins → paste:
 
-2. **Install the plugin in Discord**: User Settings → **Sunbird** → custom plugins → **Choose .js files** → `sunbird-mcp.js`, then accept Sunbird's native-code prompt. Sunbird downloads and caches `libsunbird_mcp.so` from the release URL (the release also includes it as an asset, with `SHA256SUMS.txt`, if you want to cache it yourself).
+   ```text
+   https://github.com/Kyza/sunbird-mcp/releases/latest/download/sunbird-mcp.js
+   ```
 
-3. **Generate an API key**: Sunbird settings → **sunbird-mcp** → **Generate API Key**. The key is copied to your clipboard and shown **once**; type a name and press **Save Key**.
+   Accept Sunbird's native-code prompt. Sunbird downloads the plugin and then downloads and caches `libsunbird_mcp.so` from the release URL itself.
 
-4. **Point your MCP client at it**:
+2. **Generate an API key**: Sunbird settings → **sunbird-mcp** → **Generate API Key**. The key is copied to your clipboard and shown **once**; type a name and press **Save Key**.
+
+3. **Point your MCP client at it**:
 
    ```yaml
    mcp_servers:
