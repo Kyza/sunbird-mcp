@@ -54,6 +54,30 @@ function target(path: string): { owner: unknown; fn: (...args: any[]) => unknown
       fn: (from?: number | null, depth?: number) => tree(from, depth),
     };
   }
+  if (path === "gateway.list") {
+    return {
+      owner: null,
+      fn: () => Object.keys(phoenix.gateway).sort(),
+    };
+  }
+  if (path === "dispatch" || path === "enqueue") {
+    return {
+      owner: null,
+      fn: (sig: unknown, payload: unknown) => {
+        if (typeof sig !== "string" || sig.length === 0) {
+          throw new Error("gateway signal name must be a non-empty string");
+        }
+        const gateway = phoenix.gateway as Record<string, unknown>;
+        const handle = gateway[sig];
+        if (handle === undefined) {
+          throw new Error(`unknown gateway signal: ${sig}`);
+        }
+        return (phoenix as unknown as Record<string, (handle: unknown, payload: unknown) => unknown>)[
+          path
+        ](handle, payload);
+      },
+    };
+  }
   const parts = path.split(".");
   let owner: any = phoenix;
   for (let i = 0; i < parts.length - 1; i++) {

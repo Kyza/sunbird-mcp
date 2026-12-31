@@ -232,10 +232,16 @@ export function makeBridge(options = {}) {
       cancelRestart: record(b.settingsCalls, "cancelRestart"),
     },
     dispatch(sig, payload) {
+      if (typeof sig !== "object" || sig === null) {
+        throw new Error("expected a hook point from phoenix.gateway");
+      }
       b.dispatchCalls.push({ sig, payload });
       return true;
     },
     enqueue(sig, payload) {
+      if (typeof sig !== "object" || sig === null) {
+        throw new Error("expected a hook point from phoenix.gateway");
+      }
       b.enqueueCalls.push({ sig, payload });
     },
     onUnload(fn) {
@@ -386,11 +392,16 @@ export function makeBridge(options = {}) {
         return true;
       },
     },
-    gateway: {
-      onSend() {
-        return () => {};
-      },
-    },
+    gateway: (() => {
+      const gateway = { messageCreate: {}, ready: {}, userUpdate: {} };
+      // Sunbird keeps gateway.onSend non-enumerable, so Object.keys(phoenix.gateway)
+      // lists only the dispatch names.
+      Object.defineProperty(gateway, "onSend", {
+        value: () => () => {},
+        enumerable: false,
+      });
+      return gateway;
+    })(),
     commands: {
       list() {
         b.commandListCalls += 1;

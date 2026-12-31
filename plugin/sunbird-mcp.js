@@ -948,6 +948,28 @@
         fn: (from, depth) => tree(from, depth)
       };
     }
+    if (path === "gateway.list") {
+      return {
+        owner: null,
+        fn: () => Object.keys(phoenix.gateway).sort()
+      };
+    }
+    if (path === "dispatch" || path === "enqueue") {
+      return {
+        owner: null,
+        fn: (sig, payload) => {
+          if (typeof sig !== "string" || sig.length === 0) {
+            throw new Error("gateway signal name must be a non-empty string");
+          }
+          const gateway = phoenix.gateway;
+          const handle = gateway[sig];
+          if (handle === void 0) {
+            throw new Error(`unknown gateway signal: ${sig}`);
+          }
+          return phoenix[path](handle, payload);
+        }
+      };
+    }
     const parts = path.split(".");
     let owner = phoenix;
     for (let i = 0; i < parts.length - 1; i++) {
@@ -1106,7 +1128,7 @@
     try {
       libraryId = await phoenix.native.load(
         "https://sunbird-mcp.invalid/libsunbird_mcp.so",
-        "99135ea2752987a879c39a22a0ebcc22590b014f47f2fc4cfa9a7acd0f28ac0a"
+        "bfafa89bce2f13e044a1ace1380c40c2bb417e95e1c18fec89ecaa3b3a64efe8"
       );
       if (stopped) {
         try {

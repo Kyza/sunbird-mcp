@@ -133,7 +133,7 @@ exact method enums, required arguments, validation and timeouts.
 | `discord` | `authorize(options)`, `me()`, `voice(action)`, `request(path, init?)`, `get(path, init?)`, `delete(path, init?)`, `post(path, body?, init?)`, `put(path, body?, init?)`, `patch(path, body?, init?)` — message limit is 2,000 characters without Nitro, 4,000 with Nitro (`discord.me()` returns `premium_type`; `0` = no Nitro) |
 | `ui` | `root()`, `node(id)`, `find(match)`, `findDown(root, match, maxDepth?)`, `dispatch(node, event, payload?)`, `patchProps(match, patch, options?)`, `update(node, props)`, `tree(from?, depth?)` (MCP helper built from `ui.root`/`ui.node`; depth defaults to 4 and is capped at 10) |
 | `messages` | `addLocal(channelId, content, options?)`, `updateLocal(message)`, `deleteLocal(channelId, id)` |
-| `gateway` | `dispatch(sig, payload)`, `enqueue(sig, payload)` (top-level `phoenix.dispatch` / `phoenix.enqueue`; `phoenix.gateway` itself only holds hook points and `onSend`) |
+| `gateway` | `list()` (MCP helper: sorted `Object.keys(phoenix.gateway)` for this build), `dispatch(sig, payload)`, `enqueue(sig, payload)` (the latter two resolve `sig` to `phoenix.gateway[sig]` and call top-level `phoenix.dispatch` / `phoenix.enqueue`; `dispatch` only works inside a gateway hook, `enqueue` works from MCP; `phoenix.gateway` itself only holds hook points and non-enumerable `onSend`) |
 | `commands` | `list()` |
 | `settings` | `requestRestart()`, `cancelRestart()` |
 | `storage` | `get(key)`, `set(key, value)`, `delete(key)`, `keys()` |

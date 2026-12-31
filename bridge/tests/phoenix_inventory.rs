@@ -303,7 +303,15 @@ fn mirrored_methods(tool: &rmcp::model::Tool) -> Vec<String> {
     if tool.name == "fetch" {
         return vec!["fetch".to_string()];
     }
-    method_names(tool)
+    let methods = method_names(tool);
+    if tool.name == "gateway" {
+        // `list` is an MCP helper over phoenix.gateway's own keys, not a Sunbird method.
+        return methods
+            .into_iter()
+            .filter(|method| method != "list")
+            .collect();
+    }
+    methods
 }
 
 /// Methods that deliberately take JS callbacks, register host UI/hooks, or are UI chrome. They are

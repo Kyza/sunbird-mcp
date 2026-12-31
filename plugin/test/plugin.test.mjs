@@ -1012,6 +1012,31 @@ async function runOps(b, ops) {
   return b.results.slice(start);
 }
 
+test("gateway list returns the sorted dispatch names and dispatch/enqueue reach phoenix", async () => {
+  const b = await loaded();
+  const results = await runOps(b, [
+    { tool: "gateway", args: { path: "gateway.list", args: [] } },
+    { tool: "gateway", args: { path: "dispatch", args: ["ready", { v: 1 }] } },
+    { tool: "gateway", args: { path: "enqueue", args: ["messageCreate", { id: "m1" }] } },
+  ]);
+  assert.deepEqual(
+    results.map((result) => result.ok),
+    [true, true, true],
+  );
+  assert.deepEqual(results[0].value, ["messageCreate", "ready", "userUpdate"]);
+  assert.equal(b.dispatchCalls[0].sig, b.phoenix.gateway.ready);
+  assert.deepEqual(b.dispatchCalls[0].payload, { v: 1 });
+  assert.equal(b.enqueueCalls[0].sig, b.phoenix.gateway.messageCreate);
+  assert.deepEqual(b.enqueueCalls[0].payload, { id: "m1" });
+
+  const unknown = await runOps(b, [
+    { tool: "gateway", args: { path: "dispatch", args: ["nope", {}] } },
+  ]);
+  assert.equal(unknown[0].ok, false);
+  assert.match(unknown[0].error, /unknown gateway signal: nope/);
+  b.unload();
+});
+
 test("every mirrored method path calls the matching phoenix member", async () => {
   const b = await loaded();
   const meCallsBefore = b.meCalls;
@@ -1179,8 +1204,10 @@ test("every mirrored method path calls the matching phoenix member", async () =>
     { method: "patchProps", args: ["m", { text: "x" }, { once: true }] },
     { method: "update", args: [2, { text: "x" }] },
   ]);
-  assert.deepEqual(b.dispatchCalls, [{ sig: "ready", payload: { v: 1 } }]);
-  assert.deepEqual(b.enqueueCalls, [{ sig: "ready", payload: { v: 2 } }]);
+  assert.equal(b.dispatchCalls[0].sig, b.phoenix.gateway.ready);
+  assert.deepEqual(b.dispatchCalls[0].payload, { v: 1 });
+  assert.equal(b.enqueueCalls[0].sig, b.phoenix.gateway.ready);
+  assert.deepEqual(b.enqueueCalls[0].payload, { v: 2 });
   assert.deepEqual(b.localMessages, [
     { channelId: "c", content: "hi", options: { author: "A" } },
   ]);

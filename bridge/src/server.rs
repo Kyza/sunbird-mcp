@@ -92,7 +92,7 @@ fn format_limit(limit: u32) -> String {
 /// The MCP `initialize` instructions every agent receives.
 pub fn instructions(user: Option<&UserInfo>) -> String {
     let base =
-        "Discord through Sunbird's plugin API. Send Authorization: Bearer <api key> on every request. For any Discord action not mirrored as a Tool method, call the `discord` Tool with the REST endpoint and method; Discord API docs: https://discord.com/developers/docs/intro. Use `eval` (an expression with `phoenix` in scope; wrap statements or return in an IIFE) for anything else; Sunbird plugin API types: https://github.com/sunbird-tools/sunbird/blob/main/crates/runtime/phoenix.d.ts.";
+        "Discord through Sunbird's plugin API. Send Authorization: Bearer <api key> on every request. For any Discord action not mirrored as a Tool method, call the `discord` Tool with the API-relative endpoint path and method; Discord API docs: https://docs.discord.com/developers/intro (OpenAPI preview: https://raw.githubusercontent.com/discord/discord-api-spec/main/specs/openapi.json). Call the `gateway` Tool with method `list` to see every gateway dispatch name, then pass that camelCase name as `sig` (it resolves to phoenix.gateway[sig]); `gateway` `enqueue` feeds an event to Discord's client handler and sends nothing to Discord. Use `eval` (an expression with `phoenix` in scope; wrap statements or return in an IIFE) for anything else; Sunbird plugin API types: https://github.com/sunbird-tools/sunbird/blob/main/crates/runtime/phoenix.d.ts.";
     match user {
         Some(user) => format!(
             "{base} Signed in as {}. Discord message limit: {} characters ({}).",
@@ -357,7 +357,7 @@ mod tests {
         assert!(text.contains("Signed in as Alice (@alice)"), "{text}");
         assert!(text.contains("4,000 characters (Nitro)"), "{text}");
         assert!(
-            text.contains("https://discord.com/developers/docs/intro"),
+            text.contains("https://docs.discord.com/developers/intro"),
             "{text}"
         );
         assert!(
@@ -366,6 +366,13 @@ mod tests {
             ),
             "{text}"
         );
+        assert!(
+            text.contains(
+                "https://raw.githubusercontent.com/discord/discord-api-spec/main/specs/openapi.json"
+            ),
+            "{text}"
+        );
+        assert!(text.contains("`gateway` Tool with method `list`"), "{text}");
         assert_eq!(nitro.max_message_length(), 4000);
 
         let plain = UserInfo {

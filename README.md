@@ -115,7 +115,7 @@ For any Discord API action not mirrored as a method, call the `discord` Tool wit
 | `discord` | `authorize`, `me`, `voice`, `request`, `get`, `post`, `put`, `patch`, `delete` |
 | `ui` | `root`, `node`, `find`, `findDown`, `dispatch`, `patchProps`, `update`, `tree` |
 | `messages` | `addLocal`, `updateLocal`, `deleteLocal` |
-| `gateway` | `dispatch`, `enqueue` |
+| `gateway` | `list`, `dispatch`, `enqueue` (`list` returns every dispatch name on this build) |
 | `commands` / `settings` | `commands.list`; `settings.requestRestart`, `cancelRestart` |
 | `storage` / `secrets` / `stores` | plugin and keychain storage, read-only SQL |
 | `themes` / `spotify` / `fonts` | appearance APIs |

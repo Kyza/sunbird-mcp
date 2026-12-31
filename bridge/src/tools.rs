@@ -42,7 +42,7 @@ const UI_METHODS: [&str; 8] = [
     "tree",
 ];
 const MESSAGES_METHODS: [&str; 3] = ["addLocal", "updateLocal", "deleteLocal"];
-const GATEWAY_METHODS: [&str; 2] = ["dispatch", "enqueue"];
+const GATEWAY_METHODS: [&str; 3] = ["dispatch", "enqueue", "list"];
 const COMMANDS_METHODS: [&str; 1] = ["list"];
 const SETTINGS_METHODS: [&str; 2] = ["requestRestart", "cancelRestart"];
 const STORAGE_METHODS: [&str; 4] = ["get", "set", "delete", "keys"];
@@ -112,7 +112,7 @@ fn method_prop(methods: &[&str]) -> Value {
 fn eval_schema_prop() -> Value {
     json!({
         "type": "string",
-        "description": "JavaScript expression to evaluate in the plugin, with `phoenix` in scope. The expression's value is returned. Use an IIFE for statements or `return`, e.g. `(() => { const keys = Object.keys(phoenix.discord); return keys; })()`."
+        "description": "JavaScript expression to evaluate in the plugin, with `phoenix` in scope. The expression's value is returned (promises are awaited; undefined -> null, function -> true, Uint8Array -> {$bytes_base64}). Use an IIFE for statements or `return`, e.g. `(() => { const keys = Object.keys(phoenix.discord); return keys; })()`."
     })
 }
 
@@ -134,7 +134,7 @@ fn response_prop() -> Value {
 
 fn init_prop() -> Value {
     any_prop(
-        "Sunbird FetchInit object: {method?, headers?, body?, body_base64?}. A string or {$bytes_base64: string} body is sent as-is; a Uint8Array body needs headers for its Content-Type.",
+        "Sunbird FetchInit object {method?, headers?, body?}, plus MCP-only body_base64? (base64 decoded to bytes and used as body). A string or {$bytes_base64: string} body is sent as-is; a byte body needs headers for its Content-Type.",
     )
 }
 
@@ -143,16 +143,19 @@ pub fn all() -> Vec<Tool> {
     vec![
         Tool::new(
             "discord",
-            "Calls phoenix.discord.* as the signed-in user. Methods: authorize(options); me(); voice(action); request(path, init?); get(path, init?); delete(path, init?); post(path, body?, init?); put(path, body?, init?); patch(path, body?, init?). `init` is Sunbird's FetchInit {method?, headers?, body?, body_base64?}. Bytes are passed as {\"$bytes_base64\": \"...\"}. HTTP methods answer a FetchResponse as {status, ok, body} unless response is text or base64. Discord message limit: 2,000 characters without Nitro, 4,000 with Nitro (discord.me() returns premium_type; 0 = no Nitro; the server instructions also state this account's limit). For a Discord API action not mirrored here, use request/get/post/put/patch/delete with the endpoint path; Discord API docs: https://discord.com/developers/docs/intro. voice only supports toggleMute, toggleDeafen and leave; joining voice channels and reading voice state are not supported through this tool (joining is host/UI-only, and Sunbird's desktop raw ui tree is stubbed). These actions affect the current voice session: toggleMute and toggleDeafen can change global voice preferences and leave disconnects, so only use them while connected to the intended guild's voice channel. Reading messages must use GET /channels/{id}/messages; GET /channels/{id}/messages/{id} is bots-only and returns 403.",
-            schema(
+            "Calls Discord's HTTP API through the app's session as the signed-in user. Methods: authorize(options); me(); voice(action); request(path, init?); get(path, init?); delete(path, init?); post(path, body?, init?); put(path, body?, init?); patch(path, body?, init?). `path` is API-relative and must start with `/` (include any query string; never include a host or `/api/vN`). Every Discord API v10 endpoint that accepts a user session is callable; bot-only or client-internal routes may return 403/404. Discord API docs: https://docs.discord.com/developers/intro ; official OpenAPI preview (bot-oriented): https://raw.githubusercontent.com/discord/discord-api-spec/main/specs/openapi.json . `init` is Sunbird's FetchInit {method?, headers?, body?}; this Tool also accepts `body_base64` or `init.body_base64` as an MCP convenience (base64 decoded to bytes). Bodies: a JSON object/array/string, or {\"$bytes_base64\": \"...\"} for bytes; a byte body is sent as-is and multipart requests need Content-Type in init.headers. For post/put/patch the top-level body argument takes precedence over init.body. HTTP methods answer a FetchResponse as {status, ok, body} (body is parsed JSON or text, or null when empty; there is no headers accessor) unless `response` is text ({status, ok, text}) or base64 ({status, ok, bytes_base64} from res.bytes()). Discord non-2xx answers are still successful Tool results with ok:false, status and Discord's body; validation, transport and plugin failures are thrown Tool errors. Common endpoints: me() = cached GET /users/@me (cached 'me' row; may be null or stale; use get /users/@me for live data); GET /users/@me/guilds; GET /guilds/{guild_id}/channels; GET /channels/{channel_id}; GET /channels/{channel_id}/messages?limit=50; POST /channels/{channel_id}/messages {content, message_reference?, ...}; PATCH/DELETE /channels/{channel_id}/messages/{message_id}; PUT/DELETE /channels/{channel_id}/messages/{message_id}/reactions/{emoji}/@me; POST /channels/{channel_id}/messages/{message_id}/ack (client read-state endpoint; the OpenAPI preview omits some client endpoints); POST /users/@me/channels {recipient_id}; POST /channels/{channel_id}/threads; GET /guilds/{guild_id}/members/{user_id}. Reading messages must use GET /channels/{id}/messages; GET /channels/{id}/messages/{id} is bots-only and returns 403. Discord message limit: 2,000 characters without Nitro, 4,000 with Nitro (discord.me() returns premium_type; 0 = no Nitro; the server instructions also state this account's limit). authorize(options) opens Discord's OAuth2 authorize screen and returns the redirect URL (waits up to 10 minutes). voice only supports toggleMute, toggleDeafen and leave, on desktop x86-64 and macOS only (rejects elsewhere); joining voice channels is not supported through this Tool (joining is host/UI-only, Sunbird's desktop raw ui tree is stubbed, and Discord REST PATCH /guilds/{guild_id}/voice-states/@me only edits an existing stage-channel state). GET /guilds/{guild_id}/voice-states/@me is documented for reading voice state, but this user session got 403 'Only bots can use this endpoint' in testing; GET /guilds/{guild_id}/voice-states/{user_id} is also documented. These actions affect the current voice session: toggleMute/toggleDeafen can change global voice preferences and leave disconnects, so only use them while connected to the intended guild's voice channel.",            schema(
                 json!({
                     "method": method_prop(&DISCORD_METHODS),
-                    "path": string_prop("Discord API-relative path, e.g. /channels/1/messages"),
-                    "body": any_prop("JSON value, string, or {\"$bytes_base64\": \"...\"} (post/put/patch)"),
-                    "body_base64": string_prop("Base64 bytes as the body (alternative to body)"),
+                    "path": {
+                        "type": "string",
+                        "pattern": "^/",
+                        "description": "Discord API-relative path beginning with /, including any query string, e.g. /channels/1/messages?limit=50. Never include a scheme, host or /api/vN prefix."
+                    },
+                    "body": any_prop("JSON value, string, or {\"$bytes_base64\": \"...\"} for post/put/patch; takes precedence over init.body"),
+                    "body_base64": string_prop("Base64-encoded byte body (MCP convenience; mutually exclusive with body)"),
                     "init": init_prop(),
-                    "options": any_prop("authorize options: {clientId, redirectUri, scopes?, responseType?}"),
-                    "action": json!({"type": "string", "enum": ["toggleMute", "toggleDeafen", "leave"]}),
+                    "options": any_prop("authorize options: {clientId, redirectUri, scopes? (default [\"identify\"]), responseType? (default \"code\")}; waits up to 10 minutes for the user"),
+                    "action": json!({"type": "string", "enum": ["toggleMute", "toggleDeafen", "leave"], "description": "voice action: controls the current voice session only; does not join"}),
                     "response": response_prop(),
                 }),
                 &["method"],
@@ -160,8 +163,7 @@ pub fn all() -> Vec<Tool> {
         ),
         Tool::new(
             "ui",
-            "Calls the raw phoenix.ui methods that read or drive the view tree: root(); node(id); find(match); findDown(root, match, maxDepth?); dispatch(node, event, payload?); patchProps(match, patch, options?); update(node, props); tree(from?, depth?) (MCP helper built from root/node, depth defaults to 4 and is capped at 10). UI chrome methods (buttons, menus, pages, panels, notifications, clipboard/toasts, and all registration/event hooks) are not mirrored; use eval for them.",
-            schema(
+            "Calls the raw phoenix.ui methods that read or drive the view tree: root(); node(id); find(match); findDown(root, match, maxDepth?); dispatch(node, event, payload?); patchProps(match, patch, options?); update(node, props); tree(from?, depth?) (MCP helper built from root/node, depth defaults to 4 and is capped at 10). On Desktop Phoenix v0.8.9 the raw tree methods are stubs: root/node return null, find/findDown return [], and dispatch/patchProps/update are no-ops; the view tree is implemented on mobile. Desktop ui.onEvent only reports rowClick and rowDoubleTap on message rows and cannot synthesize a click. UI chrome methods (buttons, menus, pages, panels, notifications, clipboard/toasts, and all registration/event hooks) are not mirrored; use eval for them.",            schema(
                 json!({
                     "method": method_prop(&UI_METHODS),
                     "id": number_prop("Node id (node)"),
@@ -197,12 +199,12 @@ pub fn all() -> Vec<Tool> {
         ),
         Tool::new(
             "gateway",
-            "Calls phoenix.dispatch(sig, payload) and phoenix.enqueue(sig, payload). phoenix.gateway only holds hook points and onSend, and phoenix.on/hook are callbacks, so they are eval-only.",
+            "Feeds synthetic events into Discord's own gateway handler (nothing is sent to Discord over the network). Methods: list() -> sorted names from Object.keys(phoenix.gateway) for this Discord build (MCP helper); dispatch(sig, payload) -> phoenix.dispatch(sig, payload), which only works from inside a gateway hook and throws elsewhere; enqueue(sig, payload) -> phoenix.enqueue(sig, payload), which works outside a hook (use this from an MCP call; delivery may wait for the next gateway event). payload must be an object (a partial event). The client handler runs as if the event arrived, skipping every plugin. Typed events in reference/phoenix.d.ts GatewayPayloads: ready, userUpdate, messageCreate, messageUpdate, messageDelete, messageDeleteBulk, guildCreate, guildEmojisUpdate; every other name is Sig<unknown> and may be missing on a given Discord build. Call method list first to see all names on this build. This Tool does not send outgoing gateway frames: phoenix.gateway.onSend(op, handler) only intercepts frames Discord itself sends (op 3 and op 4 are typed in GatewaySendPayloads; Identify 2 and Resume 6 cannot be hooked) and is eval-only. phoenix.on/hook are callbacks and are also eval-only. Use the discord Tool for real Discord REST actions.",
             schema(
                 json!({
                     "method": method_prop(&GATEWAY_METHODS),
-                    "sig": string_prop("Gateway event name or signal, e.g. messageCreate"),
-                    "payload": any_prop("Partial gateway payload"),
+                    "sig": string_prop("Gateway event name or signal for dispatch/enqueue, e.g. messageCreate; call method list for every name"),
+                    "payload": any_prop("Partial gateway payload object for dispatch/enqueue"),
                 }),
                 &["method"],
             ),
@@ -243,8 +245,7 @@ pub fn all() -> Vec<Tool> {
         ),
         Tool::new(
             "stores",
-            "Calls phoenix.stores.sql(query, ...args): read-only SQL over Phoenix's local cache.",
-            schema(
+            "Calls phoenix.stores.sql(query, ...args): read-only SQL over the front account's cache (store/<account>/cache.sqlite, immutable snapshot). One statement per call; returns up to 10,000 rows as objects keyed by column name. Arguments bind to ? as text (non-strings are JSON-stringified). Tables have (k TEXT PRIMARY KEY, v BLOB): meta (k='me'), guilds, channels, users, members, messages, read_states, user_guild_settings, relationships, user_settings_proto, plus others. Values are JSON in BLOB columns: use json_extract(CAST(v AS TEXT), '$.field'). Keys are 20-digit zero-padded ids: guild rows use the guild id, in-guild channels use '<guild_id>:<channel_id>', DMs use '00000000000000000000:<channel_id>'. Channel type 2 is a voice-channel definition only; current voice state is not in the cache. Examples: SELECT name FROM sqlite_master WHERE type='table'; SELECT CAST(v AS TEXT) FROM meta WHERE k='me'; SELECT json_extract(CAST(v AS TEXT),'$.name') AS name FROM channels WHERE json_extract(CAST(v AS TEXT),'$.type')=2 LIMIT 50; SELECT CAST(v AS TEXT) FROM messages WHERE k LIKE '<20-digit channel id>:%' LIMIT 20.",            schema(
                 json!({
                     "method": method_prop(&STORES_METHODS),
                     "query": string_prop("SQL query with ? placeholders"),
@@ -361,8 +362,7 @@ pub fn all() -> Vec<Tool> {
         ),
         Tool::new(
             "eval",
-            "SECURITY: runs arbitrary JavaScript inside the Sunbird plugin with full phoenix access and the user's signed-in Discord session. This is the escape hatch for anything the other Tools do not expose. `code` is evaluated as an expression with `phoenix` in scope and its value is returned; wrap statements or `return` in an IIFE, e.g. `(() => { return 1; })()`. Sunbird plugin API types (phoenix.d.ts): https://github.com/sunbird-tools/sunbird/blob/main/crates/runtime/phoenix.d.ts. Destructive and unrestricted.",
-            schema(json!({"code": eval_schema_prop()}), &["code"]),
+            "SECURITY: runs arbitrary JavaScript inside the Sunbird plugin with full phoenix access and the user's signed-in Discord session. This is the escape hatch for anything the other Tools do not expose. `code` is evaluated as an expression with `phoenix` in scope and its value is returned; wrap statements or `return` in an IIFE, e.g. `(() => { return 1; })()`. Promises are awaited. Results are JSON-encoded: undefined -> null, a function (Remover/handle) -> true, Uint8Array -> {\"$bytes_base64\": \"...\"}, non-finite numbers -> null; thrown errors become MCP Tool errors. Each call has a 30s timeout (phoenix.sleep(ms) is the only timer, max 3,600,000 ms). Hooks and removers registered here persist until the plugin reloads; keep removers on globalThis if you need them later. Useful probes: phoenix.here(); Object.keys(phoenix.discord); Object.keys(phoenix.gateway).sort() (or the gateway Tool's list method). Gateway signal arguments must be handles: phoenix.enqueue(phoenix.gateway.messageCreate, {...}), never a string. Sunbird plugin API types (phoenix.d.ts): https://github.com/sunbird-tools/sunbird/blob/main/crates/runtime/phoenix.d.ts . Destructive and unrestricted.",            schema(json!({"code": eval_schema_prop()}), &["code"]),
         )
         .with_annotations(ToolAnnotations::new().destructive(true)),
     ]
@@ -727,6 +727,9 @@ fn gateway_op(args: &Map<String, Value>) -> Result<OpSpec, String> {
     let name = method(args)?;
     if !GATEWAY_METHODS.contains(&name) {
         return Err(unknown_method("gateway", name, &GATEWAY_METHODS));
+    }
+    if name == "list" {
+        return Ok(call_op("gateway.list", vec![], CALL_TIMEOUT, None));
     }
     let sig = required_string(args, "sig")?;
     let payload = required(args, "payload")?.clone();
@@ -1351,6 +1354,7 @@ mod tests {
                 json!({"method": "enqueue", "sig": "messageCreate", "payload": {}}),
                 "enqueue",
             ),
+            ("gateway", json!({"method": "list"}), "gateway.list"),
             ("commands", json!({"method": "list"}), "commands.list"),
             (
                 "settings",
@@ -1608,8 +1612,9 @@ mod tests {
             .unwrap();
         let description = discord.description.as_deref().unwrap();
         assert!(description.contains("voice only supports toggleMute, toggleDeafen and leave"));
-        assert!(description
-            .contains("joining voice channels and reading voice state are not supported"));
+        assert!(description.contains("joining voice channels is not supported"));
+        assert!(description.contains("GET /guilds/{guild_id}/voice-states/@me"));
+        assert!(description.contains("Only bots can use this endpoint"));
         assert!(description.contains("joining is host/UI-only"));
         assert!(description.contains("affect the current voice session"));
         assert!(description.contains("global voice preferences"));
@@ -1617,6 +1622,65 @@ mod tests {
             .contains("only use them while connected to the intended guild's voice channel"));
         assert!(description.contains("Reading messages must use GET /channels/{id}/messages"));
         assert!(description.contains("GET /channels/{id}/messages/{id} is bots-only"));
+    }
+
+    #[test]
+    fn gateway_and_discord_descriptions_point_at_dispatch_and_api_lists() {
+        let all = all();
+        let gateway = all
+            .iter()
+            .find(|tool| tool.name == "gateway")
+            .unwrap()
+            .description
+            .as_deref()
+            .unwrap();
+        assert!(gateway.contains("list()"), "{gateway}");
+        assert!(
+            gateway.contains("Object.keys(phoenix.gateway)"),
+            "{gateway}"
+        );
+        assert!(
+            gateway.contains("only works from inside a gateway hook"),
+            "{gateway}"
+        );
+        assert!(gateway.contains("Typed events"), "{gateway}");
+
+        let discord = all
+            .iter()
+            .find(|tool| tool.name == "discord")
+            .unwrap()
+            .description
+            .as_deref()
+            .unwrap();
+        assert!(
+            discord.contains("https://docs.discord.com/developers/intro"),
+            "{discord}"
+        );
+        assert!(
+            discord.contains("https://raw.githubusercontent.com/discord/discord-api-spec/main/specs/openapi.json"),
+            "{discord}"
+        );
+        assert!(discord.contains("Reading messages must use GET /channels/{id}/messages"));
+        assert!(discord.contains("GET /channels/{id}/messages/{id} is bots-only"));
+
+        let eval = all
+            .iter()
+            .find(|tool| tool.name == "eval")
+            .unwrap()
+            .description
+            .as_deref()
+            .unwrap();
+        assert!(eval.contains("phoenix.d.ts"), "{eval}");
+        assert!(
+            eval.contains("Object.keys(phoenix.gateway).sort()"),
+            "{eval}"
+        );
+        assert!(
+            eval.contains(
+                "https://github.com/sunbird-tools/sunbird/blob/main/crates/runtime/phoenix.d.ts"
+            ),
+            "{eval}"
+        );
     }
 
     #[test]
@@ -1902,6 +1966,10 @@ mod tests {
                 json!({"method": "enqueue", "sig": "ready", "payload": {}})
             ),
             ("enqueue".into(), vec![json!("ready"), json!({})])
+        );
+        assert_eq!(
+            call("gateway", json!({"method": "list"})),
+            ("gateway.list".into(), vec![])
         );
 
         assert_eq!(
