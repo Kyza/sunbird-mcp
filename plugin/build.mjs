@@ -37,11 +37,16 @@ if (!existsSync(nativeLib)) {
 }
 const nativeSha256 = createHash("sha256").update(readFileSync(nativeLib)).digest("hex");
 const nativeUrl =
-  process.env.SUNBIRD_MCP_NATIVE_URL ??
-  `https://github.com/sunbird-mcp/sunbird-mcp/releases/latest/download/${libName}`;
+  process.env.SUNBIRD_MCP_NATIVE_URL ?? `https://sunbird-mcp.invalid/${libName}`;
 if (!nativeUrl.startsWith("https://")) {
   console.error(`SUNBIRD_MCP_NATIVE_URL must start with https:// (got ${nativeUrl})`);
   process.exit(1);
+}
+if (!process.env.SUNBIRD_MCP_NATIVE_URL) {
+  console.warn(
+    `SUNBIRD_MCP_NATIVE_URL is not set; using placeholder ${nativeUrl}. ` +
+      "This is fine when the library is already in Sunbird's native cache, not for distribution.",
+  );
 }
 
 const bannerLines = [

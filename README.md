@@ -1,7 +1,36 @@
 # sunbird-mcp
 
-Control your own Discord from an AI agent on the same desktop — no bot token, no OAuth.  
+Control your own Discord from an AI agent on the same desktop — no bot token, no OAuth.
 A [Sunbird](https://sunbird.tools) plugin loads a native bridge inside Discord and serves a local MCP server that mirrors Sunbird's `phoenix` JavaScript API.
+
+## Install
+
+Requirements: Sunbird **v0.8.9+** and Discord running. Building needs Rust and Node.js.
+
+1. **Build and cache the native bridge** (also rebuilds the plugin bundle):
+
+   ```bash
+   ./scripts/install-local.sh
+   ```
+
+   This builds `libsunbird_mcp.so`, copies it into Sunbird's native cache under its SHA-256, and builds `plugin/sunbird-mcp.js`.  
+   (On every push to `trunk`, GitHub Actions runs the tests and publishes `libsunbird_mcp.so` and `sunbird-mcp.js` to the rolling `latest` release.)
+
+2. **Install the plugin in Discord**: User Settings → **Sunbird** → custom plugins → **Choose .js files** → `plugin/sunbird-mcp.js`, then accept Sunbird's native-code prompt.
+
+3. **Generate an API key**: Sunbird settings → **sunbird-mcp** → **Generate API Key**. The key is copied to your clipboard and shown **once**; type a name and press **Save Key**.
+
+4. **Point your MCP client at it**:
+
+   ```yaml
+   mcp_servers:
+     sunbird:
+       url: http://127.0.0.1:8787/mcp
+       headers:
+         Authorization: Bearer <API key>
+   ```
+
+The bridge listens on `127.0.0.1:8787` by default. Every MCP call is logged in Sunbird's DevTools log.
 
 ## How It Works
 
@@ -52,21 +81,12 @@ sequenceDiagram
 
 ## API Keys
 
-Generate a key in **Sunbird → Settings → sunbird-mcp → Generate API Key**.
-
-- The key is copied to your clipboard and shown **once** in a naming dialog.
+- **Generate API Key** copies the key to the clipboard and shows it exactly **once** in a naming page.
 - Nothing is saved until you press **Save Key**; **Cancel** discards the key.
 - Only its SHA-512 verifier is stored — in the system keychain when available, otherwise plugin storage.
 - It can never be shown or copied again.
-- Keys can be renamed and revoked from **Show API Keys**.
-
-Send the key on every MCP request:
-
-```text
-Authorization: Bearer sbmcp_...
-```
-
-Every MCP call is also logged in Sunbird's DevTools log.
+- **Show API Keys** lists key names, creation times and verifier prefixes, with **Rename** and **Revoke** controls. Renaming changes only the label.
+- **Bridge Port** (number, default `8787`) sets the loopback port for `/mcp` and `/health`. `0` asks for an ephemeral port, but MCP clients keep a static URL, so they must be updated to the reported URL after each restart.
 
 ## Tools
 
@@ -86,30 +106,6 @@ One MCP Tool per Sunbird `phoenix` namespace, plus `eval`. Multi-method Tools ta
 | `eval` | **Escape hatch:** arbitrary JS expression with full `phoenix` access; wrap statements or `return` in an IIFE |
 
 Bytes are passed as `{"$bytes_base64": "..."}`. `discord.*` and `fetch` return `{status, ok, body}` by default, or `response: "text" | "base64"`.
-
-## Build And Install
-
-Requirements: Sunbird **v0.8.9+** and Discord running.
-
-```bash
-cargo build --release -p sunbird-mcp
-cd plugin && npm ci && npm run typecheck && npm run build && npm test && cd ..
-./scripts/install-local.sh   # caches the native library under its SHA-256
-```
-
-Install the bundle in **Sunbird → custom plugins → Choose .js files → `plugin/sunbird-mcp.js`**, then accept Sunbird's native-code prompt. The plugin declares `hooks`, `files`, and `native`.
-
-## Configure Your MCP Client
-
-```yaml
-mcp_servers:
-  sunbird:
-    url: http://127.0.0.1:8787/mcp
-    headers:
-      Authorization: Bearer <API key>
-```
-
-The bridge listens on `127.0.0.1:8787` by default. **Bridge Port** can be changed in the plugin settings; `0` uses an ephemeral port, but MCP clients keep a static URL, so they must be reconfigured to the reported URL after each restart.
 
 ## Development
 

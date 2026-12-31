@@ -1,0 +1,75 @@
+name: Release Latest Build
+
+on:
+  push:
+    branches: [trunk]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: latest-release
+  cancel-in-progress: true
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check Out Repository
+        uses: actions/checkout@v4
+
+      - name: Set Up Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Set Up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: plugin/package-lock.json
+
+      - name: Run Rust Checks
+        run: |
+          cargo fmt --all --check
+          cargo clippy --workspace --all-targets -- -D warnings
+          cargo test --workspace
+
+      - name: Build Native Bridge
+        run: cargo build --release -p sunbird-mcp
+
+      - name: Build And Test Plugin
+        working-directory: plugin
+        env:
+          SUNBIRD_MCP_NATIVE_URL: https://github.com/${{ github.repository }}/releases/latest/download/libsunbird_mcp.so
+        run: |
+          npm ci
+          npm run typecheck
+          npm run build
+          npm test
+
+      - name: Run Native ABI Smoke Test
+        run: ./scripts/smoke.sh
+
+      - name: Prepare Release Assets
+        run: |
+          mkdir -p release
+          cp target/release/libsunbird_mcp.so release/libsunbird_mcp.so
+          cp plugin/sunbird-mcp.js release/sunbird-mcp.js
+          (cd release && sha256sum libsunbird_mcp.so sunbird-mcp.js > SHA256SUMS.txt)
+
+      - name: Publish Latest Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="latest"
+          TITLE="Latest Build"
+          NOTES="Automatic build of ${GITHUB_SHA} from ${GITHUB_REF_NAME}."
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" release/libsunbird_mcp.so release/sunbird-mcp.js release/SHA256SUMS.txt --clobber
+            gh release edit "$TAG" --title "$TITLE" --notes "$NOTES"
+          else
+            gh release create "$TAG" release/libsunbird_mcp.so release/sunbird-mcp.js release/SHA256SUMS.txt --title "$TITLE" --notes "$NOTES" --target "$GITHUB_SHA"
+          fi

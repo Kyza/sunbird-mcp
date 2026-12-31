@@ -1,6 +1,6 @@
 // @description Control Discord through Sunbird's plugin API from a local MCP server
 // @version 0.4.0
-// @author tester
+// @author sunbird-mcp
 // @min-sunbird 2026.12.27
 // @permissions hooks files native
 "use strict";
@@ -1103,7 +1103,7 @@
     starting = true;
     try {
       libraryId = await phoenix.native.load(
-        "https://github.com/sunbird-mcp/sunbird-mcp/releases/latest/download/libsunbird_mcp.so",
+        "https://sunbird-mcp.invalid/libsunbird_mcp.so",
         "c06899780531aca912cead2684fc4dd62723ab761ca326842f3449be0ea5d772"
       );
       if (stopped) {

@@ -46,7 +46,7 @@ test("the artifact is one file with the manifest banner and the baked native ide
   );
   assert.doesNotMatch(source, /setTimeout|setInterval|requestAnimationFrame/);
   assert.doesNotMatch(source, /\brequire\(|globalThis\.phoenix|from "phoenix"/);
-  assert.match(source, /https:\/\/github\.com\/Sunbird MCP\/sunbird-mcp\/releases\/latest\/download\/libsunbird_mcp\.so/);
+  assert.match(source, /https:\/\/[^"\\]+\/libsunbird_mcp\.so/);
   assert.match(source, /[0-9a-f]{64}/);
 
   const b = makeBridge({ native: false });
