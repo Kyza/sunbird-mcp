@@ -779,7 +779,7 @@ test("eval runs JS with phoenix in scope and reports a throw as an error", async
   b.unload();
 });
 
-test("eval returns an expression value and supports statements through an IIFE", async () => {
+test("eval returns expression values and statement completion values, and needs an IIFE for return", async () => {
   const b = await loaded();
   const results = await runOps(b, [
     { op: "eval", args: { code: "phoenix.platform" } },
@@ -789,9 +789,10 @@ test("eval returns an expression value and supports statements through an IIFE",
         code: "(() => { const keys = Object.keys(phoenix.discord); return keys; })()",
       },
     },
+    { op: "eval", args: { code: "const x = 6; const y = 7; x * y" } },
     { op: "eval", args: { code: "return 1" } },
   ]);
-  assert.deepEqual(results.map((r) => r.ok), [true, true, false]);
+  assert.deepEqual(results.map((r) => r.ok), [true, true, true, false]);
   assert.equal(results[0].value, "linux");
   assert.deepEqual(results[1].value, [
     "request",
@@ -804,7 +805,8 @@ test("eval returns an expression value and supports statements through an IIFE",
     "voice",
     "authorize",
   ]);
-  assert.match(results[2].error, /return/i);
+  assert.equal(results[2].value, 42);
+  assert.match(results[3].error, /return/i);
   b.unload();
 });
 
@@ -1011,6 +1013,23 @@ async function runOps(b, ops) {
   await waitFor(() => b.results.length === start + ops.length);
   return b.results.slice(start);
 }
+
+test("storage.keys hides the plugin's reserved key index", async () => {
+  const b = await loaded();
+  await generateKey(b, "hermes");
+  b.storageData["user-key"] = { a: 1 };
+  const results = await runOps(b, [
+    { tool: "storage", args: { path: "storage.keys", args: [] } },
+    { tool: "storage", args: { path: "storage.get", args: ["user-key"] } },
+  ]);
+  assert.deepEqual(
+    results.map((result) => result.ok),
+    [true, true],
+  );
+  assert.deepEqual(results[0].value, ["user-key"]);
+  assert.deepEqual(results[1].value, { a: 1 });
+  b.unload();
+});
 
 test("gateway list returns the sorted dispatch names and dispatch/enqueue reach phoenix", async () => {
   const b = await loaded();

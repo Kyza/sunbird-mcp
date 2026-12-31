@@ -954,6 +954,12 @@
         fn: () => Object.keys(phoenix.gateway).sort()
       };
     }
+    if (path === "storage.keys") {
+      return {
+        owner: null,
+        fn: () => phoenix.storage.keys().filter((key) => !key.startsWith("sunbird-mcp-"))
+      };
+    }
     if (path === "dispatch" || path === "enqueue") {
       return {
         owner: null,
@@ -1128,7 +1134,7 @@
     try {
       libraryId = await phoenix.native.load(
         "https://sunbird-mcp.invalid/libsunbird_mcp.so",
-        "89c59039655e6c769efa81db39401d909e79383cc1086aa72cff0828a9191531"
+        "7c5c31dc6e76137786bce945d712d2a434192382e99ec0c2ed7d0f3bb1a18613"
       );
       if (stopped) {
         try {

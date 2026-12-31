@@ -60,6 +60,13 @@ function target(path: string): { owner: unknown; fn: (...args: any[]) => unknown
       fn: () => Object.keys(phoenix.gateway).sort(),
     };
   }
+  if (path === "storage.keys") {
+    return {
+      owner: null,
+      fn: () =>
+        (phoenix.storage.keys() as string[]).filter((key) => !key.startsWith("sunbird-mcp-")),
+    };
+  }
   if (path === "dispatch" || path === "enqueue") {
     return {
       owner: null,

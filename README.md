@@ -108,7 +108,7 @@ sequenceDiagram
 
 One MCP Tool per Sunbird `phoenix` namespace, plus `eval`. Multi-method Tools take a `method` field plus the JS API's arguments.
 
-For any Discord API action not mirrored as a method, call the `discord` Tool with the endpoint path — see the [Discord API docs](https://discord.com/developers/docs/intro). `eval` evaluates an expression with `phoenix` in scope — see the [Sunbird plugin API types](https://github.com/sunbird-tools/sunbird/blob/main/crates/runtime/phoenix.d.ts).
+For any Discord API action not mirrored as a method, call the `discord` Tool with the endpoint path — see the [Discord API docs](https://docs.discord.com/developers/intro). `eval` runs code with `phoenix` in scope (statements work; wrap `return` in an IIFE) — see the [Sunbird plugin API types](https://github.com/sunbird-tools/sunbird/blob/main/crates/runtime/phoenix.d.ts).
 
 | Tool | What it reaches |
 |---|---|
@@ -121,7 +121,7 @@ For any Discord API action not mirrored as a method, call the `discord` Tool wit
 | `themes` / `spotify` / `fonts` | appearance APIs |
 | `files` / `native` / `bridge` | file save dialog, native libraries, Android host bridge |
 | `log` / `phoenix` / `fetch` | logging, `platform`, `here`, `randomBytes`, `sleep`, external HTTP |
-| `eval` | **Escape hatch:** arbitrary JS expression with full `phoenix` access; wrap statements or `return` in an IIFE |
+| `eval` | **Escape hatch:** arbitrary JS with full `phoenix` access; top-level `return` needs an IIFE |
 
 Bytes are passed as `{"$bytes_base64": "..."}`. `discord.*` and `fetch` return `{status, ok, body}` by default, or `response: "text" | "base64"`.
 
