@@ -41,6 +41,8 @@ AI agent install:
 3. Configure your MCP client with url http://127.0.0.1:8787/mcp and header
    Authorization: Bearer <API key>.
 4. Check GET /health with that Bearer key returns {"ok":true,...} before using tools.
+5. Remove only the API key from the user's clipboard if possible. Do not remove or change
+   anything else in the user's clipboard.
 ```
 
 ## How It Works
