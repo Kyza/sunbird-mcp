@@ -5,18 +5,11 @@ A [Sunbird](https://sunbird.tools) plugin loads a native bridge inside Discord a
 
 ## Install
 
-Requirements: Sunbird **v0.8.9+** and Discord running. Building needs Rust and Node.js.
+Requirements: Sunbird **v0.8.9+** and Discord running.
 
-1. **Build and cache the native bridge** (also rebuilds the plugin bundle):
+1. **Download `sunbird-mcp.js`** from the [latest release](../../releases/latest).
 
-   ```bash
-   ./scripts/install-local.sh
-   ```
-
-   This builds `libsunbird_mcp.so`, copies it into Sunbird's native cache under its SHA-256, and builds `plugin/sunbird-mcp.js`.  
-   (On every push to `trunk`, GitHub Actions runs the tests and publishes `libsunbird_mcp.so` and `sunbird-mcp.js` to the rolling `latest` release.)
-
-2. **Install the plugin in Discord**: User Settings → **Sunbird** → custom plugins → **Choose .js files** → `plugin/sunbird-mcp.js`, then accept Sunbird's native-code prompt.
+2. **Install the plugin in Discord**: User Settings → **Sunbird** → custom plugins → **Choose .js files** → `sunbird-mcp.js`, then accept Sunbird's native-code prompt. Sunbird downloads and caches `libsunbird_mcp.so` from the release URL (the release also includes it as an asset, with `SHA256SUMS.txt`, if you want to cache it yourself).
 
 3. **Generate an API key**: Sunbird settings → **sunbird-mcp** → **Generate API Key**. The key is copied to your clipboard and shown **once**; type a name and press **Save Key**.
 
@@ -108,6 +101,14 @@ One MCP Tool per Sunbird `phoenix` namespace, plus `eval`. Multi-method Tools ta
 Bytes are passed as `{"$bytes_base64": "..."}`. `discord.*` and `fetch` return `{status, ok, body}` by default, or `response: "text" | "base64"`.
 
 ## Development
+
+To build and run from source (needs Rust and Node.js):
+
+```bash
+./scripts/install-local.sh   # builds libsunbird_mcp.so, caches it, and builds plugin/sunbird-mcp.js
+```
+
+The GitHub Actions workflow in `.github/workflows/release.yml` runs on every push to `trunk` (and on manual dispatch): it runs the checks below, builds the bridge and plugin, and publishes both files plus `SHA256SUMS.txt` to the rolling `latest` release.
 
 ```bash
 cargo fmt --all --check
