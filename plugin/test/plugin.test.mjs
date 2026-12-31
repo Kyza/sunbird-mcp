@@ -25,7 +25,7 @@ async function saveNamingPage(b, name) {
   );
   if (name !== undefined) field.onInput(name);
   const pagesBefore = b.pages.length;
-  pageButtons(page).find((button) => button.label === "Save Name").onPress();
+  pageButtons(page).find((button) => button.label === "Save Key").onPress();
   await waitFor(() => b.pages.length === pagesBefore + 1);
 }
 
@@ -132,7 +132,7 @@ test("the port setting restarts the bridge on a fixed port or an ephemeral one",
   b.unload();
 });
 
-test("generating a key waits for Save Name, stores only its verifier, and never logs it", async () => {
+test("generating a key waits for Save Key, stores only its verifier, and never logs it", async () => {
   const b = await loaded();
   b.schema.generate_key.onPress();
   await waitFor(() => b.pages.length === 1);
@@ -154,7 +154,7 @@ test("generating a key waits for Save Name, stores only its verifier, and never 
   assert.equal(nameField.value, "key-1");
   assert.deepEqual(
     pageButtons(modal).map((button) => button.label),
-    ["Save Name", "Copy API Key Again", "Cancel"],
+    ["Save Key", "Copy API Key Again", "Cancel"],
   );
   assert.doesNotMatch(JSON.stringify(b.storageData), new RegExp(raw));
   assert.doesNotMatch(JSON.stringify(b.secretsData), new RegExp(raw));
@@ -164,7 +164,7 @@ test("generating a key waits for Save Name, stores only its verifier, and never 
 
   // Naming happens in the modal after generation; the verifier and raw key do not change.
   nameField.onInput("hermes");
-  pageButtons(modal).find((button) => button.label === "Save Name").onPress();
+  pageButtons(modal).find((button) => button.label === "Save Key").onPress();
   await waitFor(() => b.pages.length === 2 && b.keysUpdates.length === 1);
   const named = b.pages.at(-1);
   assert.match(named.title, /API Key "hermes" \(Shown Once\)/);
@@ -337,7 +337,7 @@ test("Unicode names are kept, long names are capped at 64 characters and duplica
     );
     field.onInput(name);
     const pagesBefore = b.pages.length;
-    pageButtons(page).find((button) => button.label === "Save Name").onPress();
+    pageButtons(page).find((button) => button.label === "Save Key").onPress();
     await waitFor(() => b.pages.length === pagesBefore + 1);
   };
 
@@ -368,7 +368,7 @@ test("Unicode names are kept, long names are capped at 64 characters and duplica
   );
   field.onInput("ключ 🔑");
   const warningsBefore = b.logs.warn.length;
-  pageButtons(page).find((button) => button.label === "Save Name").onPress();
+  pageButtons(page).find((button) => button.label === "Save Key").onPress();
   await waitFor(() => b.logs.warn.length > warningsBefore);
   assert.match(b.logs.warn.join("\n"), /already exists/);
   assert.equal(b.storageData["sunbird-mcp-keys-index"].length, 2);

@@ -1229,7 +1229,7 @@
   }
   function namingOptions(record, saved) {
     let pendingName = record.name;
-    const notice = saved ? `This is the only time API key "${record.name}" will be shown. The plugin stores only its SHA-512 verifier, so the key cannot be recovered later.` : `This key has not been saved yet. Press Save Name to store its SHA-512 verifier, or Cancel to discard it.`;
+    const notice = saved ? `This is the only time API key "${record.name}" will be shown. The plugin stores only its SHA-512 verifier, so the key cannot be recovered later.` : `This key has not been saved yet. Press Save Key to store its SHA-512 verifier, or Cancel to discard it.`;
     return {
       title: `API Key "${record.name}" (Shown Once)`,
       sections: [
@@ -1244,7 +1244,7 @@
           {
             type: "field",
             title: "API Key Name",
-            description: "Type a name for this key, then press Save Name.",
+            description: "Type a name for this key, then press Save Key.",
             value: record.name,
             onInput: (text) => {
               pendingName = text;
@@ -1256,7 +1256,7 @@
           buttons: [
             ...saved ? [] : [
               {
-                label: "Save Name",
+                label: "Save Key",
                 primary: true,
                 onPress: () => {
                   void saveGeneratedName(record, pendingName);
@@ -1452,7 +1452,7 @@ Verifier ${record.verifier.slice(0, 16)}\u2026`
     generate_key: {
       type: "button",
       title: "Generate API Key",
-      description: "Generate an API key, copy it to the clipboard, and open the naming dialog. Nothing is stored until Save Name; Cancel discards it. The key is shown only once; only its SHA-512 verifier is stored.",
+      description: "Generate an API key, copy it to the clipboard, and open the naming dialog. Nothing is stored until Save Key; Cancel discards it. The key is shown only once; only its SHA-512 verifier is stored.",
       onPress: () => {
         void generateAndShow();
       }

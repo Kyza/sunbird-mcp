@@ -62,7 +62,7 @@ function namingOptions(record: GeneratedKey, saved: boolean): ModalOptions {
   let pendingName = record.name;
   const notice = saved
     ? `This is the only time API key "${record.name}" will be shown. The plugin stores only its SHA-512 verifier, so the key cannot be recovered later.`
-    : `This key has not been saved yet. Press Save Name to store its SHA-512 verifier, or Cancel to discard it.`;
+    : `This key has not been saved yet. Press Save Key to store its SHA-512 verifier, or Cancel to discard it.`;
   return {
     title: `API Key "${record.name}" (Shown Once)`,
     sections: [
@@ -79,7 +79,7 @@ function namingOptions(record: GeneratedKey, saved: boolean): ModalOptions {
             {
               type: "field",
               title: "API Key Name",
-              description: "Type a name for this key, then press Save Name.",
+              description: "Type a name for this key, then press Save Key.",
               value: record.name,
               onInput: (text: string) => {
                 pendingName = text;
@@ -93,7 +93,7 @@ function namingOptions(record: GeneratedKey, saved: boolean): ModalOptions {
             ? []
             : [
                 {
-                  label: "Save Name",
+                  label: "Save Key",
                   primary: true,
                   onPress: () => {
                     void saveGeneratedName(record, pendingName);
@@ -304,7 +304,7 @@ export const settings = phoenix.settings.define({
     type: "button",
     title: "Generate API Key",
     description:
-      "Generate an API key, copy it to the clipboard, and open the naming dialog. Nothing is stored until Save Name; Cancel discards it. The key is shown only once; only its SHA-512 verifier is stored.",
+      "Generate an API key, copy it to the clipboard, and open the naming dialog. Nothing is stored until Save Key; Cancel discards it. The key is shown only once; only its SHA-512 verifier is stored.",
     onPress: () => {
       void generateAndShow();
     },
