@@ -82,7 +82,7 @@ jobs:
           cp plugin/sunbird-mcp.js "$DIR/sunbird-mcp.js"
           cd "$DIR"
           git init -q
-          git checkout -q -b latest
+          git checkout -q -b latest-plugin
           git add sunbird-mcp.js
           git -c user.name="Sunbird MCP" -c user.email="sunbird-mcp@users.noreply.github.com" commit -q -m "Latest plugin build"
-          git push --force --quiet "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" latest:latest
+          git push --force --quiet "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" HEAD:refs/heads/latest-plugin

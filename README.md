@@ -10,10 +10,10 @@ Requirements: Sunbird **v0.8.9+** and Discord running.
 1. **Install the plugin in Discord** from its HTTPS link: User Settings → **Sunbird** → custom plugins → paste:
 
    ```text
-   https://github.com/Kyza/sunbird-mcp/blob/latest/sunbird-mcp.js
+   https://github.com/Kyza/sunbird-mcp/blob/latest-plugin/sunbird-mcp.js
    ```
 
-   Accept Sunbird's native-code prompt. Sunbird downloads the plugin from the `latest` branch and then downloads and caches `libsunbird_mcp.so` from the latest release. (The `latest` branch and release are rebuilt on every push to `trunk` by `.github/workflows/release.yml`.)
+   Accept Sunbird's native-code prompt. Sunbird downloads the plugin from the `latest-plugin` branch and then downloads and caches `libsunbird_mcp.so` from the latest release. (The `latest-plugin` branch and release are rebuilt on every push to `trunk` by `.github/workflows/release.yml`.)
 
 2. **Generate an API key**: Sunbird settings → **sunbird-mcp** → **Generate API Key**. The key is copied to your clipboard and shown **once**; type a name and press **Save Key**.
 
