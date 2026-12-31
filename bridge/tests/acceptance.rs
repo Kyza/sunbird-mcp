@@ -195,6 +195,14 @@ async fn the_server_requires_a_bearer_key_for_health_and_mcp() {
                 .and_then(|value| value.to_str().ok()),
             Some("Bearer")
         );
+        assert_eq!(
+            response
+                .headers()
+                .get("content-type")
+                .and_then(|value| value.to_str().ok()),
+            Some("application/json")
+        );
+        assert_eq!(body_json(response).await, json!({"error": "unauthorized"}));
     }
 
     let health: Value = client
@@ -261,6 +269,62 @@ async fn tools_list_the_namespaces_and_a_call_relays_through_the_chain() {
     assert_eq!(
         answer,
         json!({"status": 200, "ok": true, "body": {"id": "7"}})
+    );
+}
+
+#[tokio::test]
+async fn non_2xx_fetch_response_is_a_successful_tool_result() {
+    let (base, state) = start().await;
+    let client = reqwest::Client::new();
+    let (session, version) = mcp_session(&client, &base).await;
+
+    let chain = state.chain.clone();
+    let plugin = tokio::spawn(async move {
+        loop {
+            if let Some(op) = chain.poll().await {
+                assert_eq!(op.tool, "discord");
+                assert_eq!(op.op, "call");
+                assert_eq!(op.args["path"], "discord.get");
+                assert_eq!(op.args["args"], json!(["/channels/1"]));
+                chain
+                    .complete(OpResult {
+                        id: op.id,
+                        ok: true,
+                        value: Some(json!({
+                            "status": 404,
+                            "ok": false,
+                            "body": {"code": 10003, "message": "Unknown Channel"}
+                        })),
+                        error: None,
+                    })
+                    .await;
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    });
+
+    let called = call(
+        &client,
+        &base,
+        &session,
+        &version,
+        "discord",
+        json!({"method": "get", "path": "/channels/1"}),
+    )
+    .await;
+    plugin.await.unwrap();
+
+    assert_eq!(called["result"]["isError"], false, "{called}");
+    let text = called["result"]["content"][0]["text"].as_str().unwrap();
+    let answer: Value = serde_json::from_str(text).expect("a JSON answer");
+    assert_eq!(
+        answer,
+        json!({
+            "status": 404,
+            "ok": false,
+            "body": {"code": 10003, "message": "Unknown Channel"}
+        })
     );
 }
 

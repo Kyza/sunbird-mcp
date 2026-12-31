@@ -186,6 +186,10 @@ may not both be present. Sunbird sends a `Uint8Array` body verbatim and does **n
 - `"response": "text"`: `{"status", "ok", "text"}`.
 - `"response": "base64"`: `{"status", "ok", "bytes_base64"}` from `FetchResponse.bytes()`.
 
+A non-2xx Discord or `fetch` response is still a successful Tool result carrying its `status` and
+`ok: false`. Only bridge validation errors, plugin throws, timeouts and plugin-reported failures
+become MCP Tool errors (`isError: true`).
+
 Other return values are JSON-encoded: `Uint8Array` → `{"$bytes_base64": "..."}`, a function
 (Remover/handle) → `true`, `undefined` → `null`.
 
