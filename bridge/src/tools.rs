@@ -140,7 +140,7 @@ pub fn all() -> Vec<Tool> {
     vec![
         Tool::new(
             "discord",
-            "Calls phoenix.discord.* as the signed-in user. Methods: authorize(options); me(); voice(action); request(path, init?); get(path, init?); delete(path, init?); post(path, body?, init?); put(path, body?, init?); patch(path, body?, init?). `init` is Sunbird's FetchInit {method?, headers?, body?, body_base64?}. Bytes are passed as {\"$bytes_base64\": \"...\"}. HTTP methods answer a FetchResponse as {status, ok, body} unless response is text or base64.",
+            "Calls phoenix.discord.* as the signed-in user. Methods: authorize(options); me(); voice(action); request(path, init?); get(path, init?); delete(path, init?); post(path, body?, init?); put(path, body?, init?); patch(path, body?, init?). `init` is Sunbird's FetchInit {method?, headers?, body?, body_base64?}. Bytes are passed as {\"$bytes_base64\": \"...\"}. HTTP methods answer a FetchResponse as {status, ok, body} unless response is text or base64. voice only supports toggleMute, toggleDeafen and leave; joining voice channels and reading voice state are not supported through this tool (joining is host/UI-only). These actions affect the current voice session: toggleMute and toggleDeafen can change global voice preferences and leave disconnects, so only use them while connected to the intended guild's voice channel. Reading messages must use GET /channels/{id}/messages; GET /channels/{id}/messages/{id} is bots-only and returns 403.",
             schema(
                 json!({
                     "method": method_prop(&DISCORD_METHODS),
@@ -1591,6 +1591,25 @@ mod tests {
             .unwrap()
             .to_lowercase()
             .contains("arbitrary"));
+    }
+
+    #[test]
+    fn discord_description_documents_voice_limits_and_message_readback() {
+        let discord = all()
+            .into_iter()
+            .find(|tool| tool.name == "discord")
+            .unwrap();
+        let description = discord.description.as_deref().unwrap();
+        assert!(description.contains("voice only supports toggleMute, toggleDeafen and leave"));
+        assert!(description
+            .contains("joining voice channels and reading voice state are not supported"));
+        assert!(description.contains("joining is host/UI-only"));
+        assert!(description.contains("affect the current voice session"));
+        assert!(description.contains("global voice preferences"));
+        assert!(description
+            .contains("only use them while connected to the intended guild's voice channel"));
+        assert!(description.contains("Reading messages must use GET /channels/{id}/messages"));
+        assert!(description.contains("GET /channels/{id}/messages/{id} is bots-only"));
     }
 
     #[test]
