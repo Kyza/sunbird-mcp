@@ -29,6 +29,7 @@ use rmcp::{
     },
     ErrorData, ServerHandler,
 };
+use serde::{Deserialize, Serialize};
 
 use crate::{
     auth::{self, KeyVerifier},
@@ -36,11 +37,81 @@ use crate::{
     native, tools,
 };
 
+/// The signed-in Discord user's identity and Nitro status, reported by the plugin.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+pub struct UserInfo {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub username: String,
+    #[serde(default)]
+    pub global_name: Option<String>,
+    /// Discord's `premium_type`: 0 = no Nitro, 1–3 = a Nitro tier.
+    #[serde(default)]
+    pub premium_type: u32,
+}
+
+impl UserInfo {
+    /// Whether the user's `premium_type` is any paid Nitro tier.
+    pub fn has_nitro(&self) -> bool {
+        self.premium_type > 0
+    }
+
+    /// Discord's message length limit: 2,000 characters normally, 4,000 with Nitro.
+    pub fn max_message_length(&self) -> u32 {
+        if self.has_nitro() {
+            4000
+        } else {
+            2000
+        }
+    }
+
+    /// `Global Name (@username)` or just the username.
+    pub fn display(&self) -> String {
+        let username = self.username.trim();
+        match self.global_name.as_deref().map(str::trim) {
+            Some(global) if !global.is_empty() && global != username && !username.is_empty() => {
+                format!("{global} (@{username})")
+            }
+            _ if !username.is_empty() => username.to_string(),
+            _ => "unknown".to_string(),
+        }
+    }
+}
+
+fn format_limit(limit: u32) -> String {
+    if limit == 4000 {
+        "4,000".to_string()
+    } else if limit == 2000 {
+        "2,000".to_string()
+    } else {
+        limit.to_string()
+    }
+}
+
+/// The MCP `initialize` instructions every agent receives.
+pub fn instructions(user: Option<&UserInfo>) -> String {
+    let base =
+        "Discord through Sunbird's plugin API. Send Authorization: Bearer <api key> on every request.";
+    match user {
+        Some(user) => format!(
+            "{base} Signed in as {}. Discord message limit: {} characters ({}).",
+            user.display(),
+            format_limit(user.max_message_length()),
+            if user.has_nitro() { "Nitro" } else { "no Nitro" }
+        ),
+        None => format!(
+            "{base} Discord message limit: 2,000 characters without Nitro, 4,000 with Nitro (call discord method \"me\" and check premium_type; 0 = no Nitro)."
+        ),
+    }
+}
+
 /// State shared by the MCP service, the auth middleware and the native exports.
 pub struct AppState {
     pub keys: RwLock<Vec<KeyVerifier>>,
     pub chain: Arc<Chain>,
     pub port: u16,
+    pub user: RwLock<Option<UserInfo>>,
 }
 
 impl AppState {
@@ -49,6 +120,7 @@ impl AppState {
             keys: RwLock::new(keys),
             chain: Arc::new(Chain::default()),
             port,
+            user: RwLock::new(None),
         }
     }
 
@@ -58,16 +130,27 @@ impl AppState {
             .unwrap_or_else(PoisonError::into_inner)
             .len()
     }
+
+    pub fn set_user(&self, user: Option<UserInfo>) {
+        *self.user.write().unwrap_or_else(PoisonError::into_inner) = user;
+    }
+
+    pub fn user_info(&self) -> Option<UserInfo> {
+        self.user
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
 }
 
 /// The axum router serving `/mcp` and `/health`, both behind the API-key check.
 pub fn router(state: Arc<AppState>) -> Router {
     let mcp = StreamableHttpService::new(
         {
-            let chain = state.chain.clone();
+            let state = state.clone();
             move || {
                 Ok(Handler {
-                    chain: chain.clone(),
+                    state: state.clone(),
                 })
             }
         },
@@ -130,27 +213,32 @@ async fn require_key(State(state): State<Arc<AppState>>, request: Request, next:
 }
 
 async fn health(State(state): State<Arc<AppState>>) -> Response {
+    let user = state.user_info();
     Json(serde_json::json!({
         "ok": true,
         "port": state.port,
         "keys": state.key_count(),
         "tools": tools::count(),
+        "user": user.as_ref().map(|user| user.display()),
+        "nitro": user.as_ref().map(UserInfo::has_nitro),
+        "max_message_length": user.as_ref().map(UserInfo::max_message_length),
     }))
     .into_response()
 }
 
 #[derive(Clone)]
 struct Handler {
-    chain: Arc<Chain>,
+    state: Arc<AppState>,
 }
 
 impl ServerHandler for Handler {
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
-            .with_server_info(Implementation::new("sunbird-mcp", env!("CARGO_PKG_VERSION")))
-            .with_instructions(
-                "Discord through Sunbird's plugin API. Send Authorization: Bearer <api key> on every request.",
-            )
+            .with_server_info(Implementation::new(
+                "sunbird-mcp",
+                env!("CARGO_PKG_VERSION"),
+            ))
+            .with_instructions(instructions(self.state.user_info().as_ref()))
     }
 
     async fn list_tools(
@@ -181,7 +269,7 @@ impl ServerHandler for Handler {
             ));
         }
         let started = Instant::now();
-        match run_tool(&self.chain, tool, args).await {
+        match run_tool(&self.state.chain, tool, args).await {
             Ok(text) => {
                 native::log_info(&format!(
                     "mcp tools/call {tool} -> ok ({} ms): {text}",
@@ -255,6 +343,47 @@ mod tests {
         assert_eq!(authorized_key(&state, &headers), None);
         headers.remove(header::AUTHORIZATION);
         assert_eq!(authorized_key(&state, &headers), None);
+    }
+
+    #[test]
+    fn instructions_name_the_user_and_the_message_limit() {
+        let nitro = UserInfo {
+            id: "1".into(),
+            username: "alice".into(),
+            global_name: Some("Alice".into()),
+            premium_type: 2,
+        };
+        let text = instructions(Some(&nitro));
+        assert!(text.contains("Signed in as Alice (@alice)"), "{text}");
+        assert!(text.contains("4,000 characters (Nitro)"), "{text}");
+        assert_eq!(nitro.max_message_length(), 4000);
+
+        let plain = UserInfo {
+            premium_type: 0,
+            ..nitro.clone()
+        };
+        let text = instructions(Some(&plain));
+        assert!(text.contains("Signed in as Alice (@alice)"), "{text}");
+        assert!(text.contains("2,000 characters (no Nitro)"), "{text}");
+        assert_eq!(plain.max_message_length(), 2000);
+
+        let text = instructions(None);
+        assert!(text.contains("2,000 characters without Nitro"), "{text}");
+        assert!(text.contains("4,000 with Nitro"), "{text}");
+    }
+
+    #[test]
+    fn user_info_serializes_the_plugin_fields() {
+        let parsed: UserInfo = serde_json::from_value(json!({
+            "id": "1",
+            "username": "alice",
+            "global_name": null,
+            "premium_type": 0,
+        }))
+        .unwrap();
+        assert_eq!(parsed.display(), "alice");
+        assert!(!parsed.has_nitro());
+        assert_eq!(parsed.max_message_length(), 2000);
     }
 
     #[tokio::test]

@@ -43,7 +43,9 @@ A Rust workspace (`bridge`) plus a TypeScript plugin:
 - `plugin/src/keys.ts`: named API keys, one-time raw key return, verifier-only keychain/fallback
   storage, SHA-512 verifiers, rename/revoke.
 - `plugin/src/bridge.ts`: loads the native library, starts/restarts the server, polls Ops and
-  delivers results; logs Op name/path only.
+  delivers results; reads `phoenix.discord.me()` on start and on account switch and reports the
+  user's `premium_type` to the bridge so MCP instructions state the 2,000/4,000-character message
+  limit. Logs Op name/path only.
 - `plugin/src/ops.ts`: executes `call` (dot-path into `phoenix`, byte-marker decoding,
   FetchResponse handling, value encoding) and `eval`.
 - `plugin/src/bytes.ts`: base64/hex/UTF-8 helpers, `decodeByteMarkers`, `encodeValue`, `jsonSafe`.

@@ -53,6 +53,8 @@ export function makeBridge(options = {}) {
     voiceActions: [],
     authorizeCalls: [],
     meCalls: 0,
+    userUpdates: [],
+    premiumType: options.premiumType ?? 2,
     dispatchCalls: [],
     enqueueCalls: [],
     hereCalls: 0,
@@ -169,6 +171,14 @@ export function makeBridge(options = {}) {
           const config = parse(arg);
           b.keysUpdates.push(config.keys ?? []);
           return JSON.stringify({ ok: true, count: (config.keys ?? []).length });
+        }
+        case "sunbird_mcp_set_user": {
+          const user = parse(arg);
+          b.userUpdates.push(user);
+          return JSON.stringify({
+            ok: true,
+            max_message_length: (user.premium_type ?? 0) > 0 ? 4000 : 2000,
+          });
         }
         case "sunbird_mcp_stop":
           b.running = false;
@@ -336,7 +346,12 @@ export function makeBridge(options = {}) {
       },
       me() {
         b.meCalls += 1;
-        return Promise.resolve({ id: "u1", username: "tester" });
+        return Promise.resolve({
+          id: "u1",
+          username: "tester",
+          global_name: "Tester",
+          premium_type: b.premiumType,
+        });
       },
       voice(action) {
         b.voiceActions.push(action);

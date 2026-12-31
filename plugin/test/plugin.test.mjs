@@ -86,6 +86,43 @@ test("the settings are key generation, listing, renaming and bridge restart, wit
   b.unload();
 });
 
+test("the plugin reports the signed-in user's Nitro status and message limit", async () => {
+  const nitro = await loaded();
+  await waitFor(() => nitro.userUpdates.length === 1);
+  assert.deepEqual(nitro.userUpdates[0], {
+    id: "u1",
+    username: "tester",
+    global_name: "Tester",
+    premium_type: 2,
+  });
+  assert.match(
+    nitro.logs.info.join("\n"),
+    /signed in as Tester \(Nitro, message limit 4000 characters\)/,
+  );
+  nitro.schema.show_keys.onPress();
+  await waitFor(() => nitro.pages.length === 1);
+  assert.match(
+    JSON.stringify(nitro.pages.at(-1)),
+    /Signed in as Tester; message limit: 4,000 characters \(Nitro\)/,
+  );
+  nitro.unload();
+
+  const plain = await loaded({ premiumType: 0 });
+  await waitFor(() => plain.userUpdates.length === 1);
+  assert.equal(plain.userUpdates[0].premium_type, 0);
+  assert.match(
+    plain.logs.info.join("\n"),
+    /signed in as Tester \(no Nitro, message limit 2000 characters\)/,
+  );
+  plain.schema.show_keys.onPress();
+  await waitFor(() => plain.pages.length === 1);
+  assert.match(
+    JSON.stringify(plain.pages.at(-1)),
+    /Signed in as Tester; message limit: 2,000 characters \(no Nitro\)/,
+  );
+  plain.unload();
+});
+
 test("the port setting restarts the bridge on a fixed port or an ephemeral one", async () => {
   const b = await loaded();
   assert.equal(b.startConfig.port, 8787);
@@ -977,6 +1014,7 @@ async function runOps(b, ops) {
 
 test("every mirrored method path calls the matching phoenix member", async () => {
   const b = await loaded();
+  const meCallsBefore = b.meCalls;
   const ops = [
     {
       tool: "discord",
@@ -1123,7 +1161,7 @@ test("every mirrored method path calls the matching phoenix member", async () =>
   assert.deepEqual(failures, []);
 
   assert.deepEqual(b.authorizeCalls, [{ clientId: "1", redirectUri: "https://x" }]);
-  assert.equal(b.meCalls, 1);
+  assert.equal(b.meCalls, meCallsBefore + 1);
   assert.deepEqual(b.voiceActions, ["toggleMute"]);
   assert.deepEqual(
     b.http.map((entry) => entry.method),

@@ -1003,6 +1003,8 @@
   var bridgePort = DEFAULT_BRIDGE_PORT;
   var boundPort = null;
   var boundUrl = null;
+  var userLabel = null;
+  var messageLimit = null;
   var libraryId = null;
   var running = false;
   var starting = false;
@@ -1104,7 +1106,7 @@
     try {
       libraryId = await phoenix.native.load(
         "https://sunbird-mcp.invalid/libsunbird_mcp.so",
-        "c06899780531aca912cead2684fc4dd62723ab761ca326842f3449be0ea5d772"
+        "8a3b7fa19ec90d6d3c4dd0d82c849d4a0b199ac71e7b8ec32c02b3d3ffe5702a"
       );
       if (stopped) {
         try {
@@ -1133,6 +1135,7 @@
       const myGeneration = ++generation;
       phoenix.log.info(`sunbird-mcp: native bridge listening on ${boundUrl}`);
       void loop(myGeneration);
+      void updateBridgeUser();
     } catch (err) {
       libraryId = null;
       running = false;
@@ -1141,6 +1144,39 @@
       phoenix.log.error(`sunbird-mcp: could not start the native bridge: ${brief(errorText(err))}`);
     } finally {
       starting = false;
+    }
+  }
+  async function updateBridgeUser() {
+    if (libraryId === null || !running) return false;
+    try {
+      const me = await phoenix.discord.me();
+      if (!me) {
+        phoenix.log.warn(
+          "sunbird-mcp: discord.me() returned null; the message length limit will use the 2,000/4,000 default"
+        );
+        return false;
+      }
+      const premiumType = Number(me.premium_type ?? 0) || 0;
+      const payload = {
+        id: String(me.id ?? ""),
+        username: String(me.username ?? ""),
+        global_name: me.global_name ?? null,
+        premium_type: premiumType
+      };
+      const reply = callNative("sunbird_mcp_set_user", JSON.stringify(payload));
+      if (!reply || reply.ok !== true) {
+        throw new Error(reply?.error ?? "the native bridge refused the user info");
+      }
+      const limit = Number(reply.max_message_length) || (premiumType > 0 ? 4e3 : 2e3);
+      userLabel = String(me.global_name || me.username || "unknown");
+      messageLimit = limit;
+      phoenix.log.info(
+        `sunbird-mcp: signed in as ${userLabel} (${premiumType > 0 ? "Nitro" : "no Nitro"}, message limit ${limit} characters)`
+      );
+      return true;
+    } catch (err) {
+      phoenix.log.warn(`sunbird-mcp: could not report the signed-in user: ${brief(errorText(err))}`);
+      return false;
     }
   }
   function updateBridgeKeys() {
@@ -1160,6 +1196,8 @@
     generation++;
     boundPort = null;
     boundUrl = null;
+    userLabel = null;
+    messageLimit = null;
     if (libraryId !== null) {
       try {
         callNative("sunbird_mcp_stop");
@@ -1173,6 +1211,8 @@
       port: boundPort ?? bridgePort,
       requestedPort: bridgePort,
       url: boundUrl ?? `http://127.0.0.1:${bridgePort}/mcp`,
+      user: userLabel,
+      messageLimit,
       library: libraryId,
       keys: verifiers().length
     };
@@ -1350,11 +1390,14 @@
     const status = bridgeStatus();
     renameTarget = keys[0]?.slug ?? null;
     renameTo = "";
+    const limit = status.messageLimit ?? 0;
+    const userLine = status.user ? `Signed in as ${status.user}; message limit: ${String(limit).replace(/\B(?=(\d{3})+(?!\d))/g, ",")} characters (${limit > 2e3 ? "Nitro" : "no Nitro"})` : "Signed-in user not reported yet; message limit is 2,000 characters without Nitro or 4,000 with Nitro";
     const sections = [
       {
         type: "code",
         title: "Bridge Status",
         text: `${status.running ? `Running on ${status.url}` : `Not running (port ${status.requestedPort}; check Sunbird's log for the native bridge error)`}
+${userLine}
 API keys: ${keys.length} (${keyringInUse() ? "system keychain" : "plugin storage"})
 API keys are shown only once, when generated. They cannot be copied or recovered here.`
       }
@@ -1494,6 +1537,11 @@ Verifier ${record.verifier.slice(0, 16)}\u2026`
     stopBridge();
   });
   setOnKeysChanged(() => updateBridgeKeys());
+  if (typeof phoenix.onAccountSwitch === "function") {
+    phoenix.onAccountSwitch(() => {
+      void updateBridgeUser();
+    });
+  }
   void (async () => {
     try {
       setBridgePort(Number(settings.port ?? 8787));

@@ -11,6 +11,8 @@ export const DEFAULT_BRIDGE_PORT = 8787;
 let bridgePort = DEFAULT_BRIDGE_PORT;
 let boundPort: number | null = null;
 let boundUrl: string | null = null;
+let userLabel: string | null = null;
+let messageLimit: number | null = null;
 let libraryId: number | null = null;
 let running = false;
 let starting = false;
@@ -165,6 +167,7 @@ export async function startBridge(): Promise<void> {
     const myGeneration = ++generation;
     phoenix.log.info(`sunbird-mcp: native bridge listening on ${boundUrl}`);
     void loop(myGeneration);
+    void updateBridgeUser();
   } catch (err) {
     libraryId = null;
     running = false;
@@ -173,6 +176,44 @@ export async function startBridge(): Promise<void> {
     phoenix.log.error(`sunbird-mcp: could not start the native bridge: ${brief(errorText(err))}`);
   } finally {
     starting = false;
+  }
+}
+
+/**
+ * Reads the signed-in user from Discord's cache and pushes their Nitro status to the bridge, so
+ * the MCP initialize instructions can state the 2,000/4,000-character message limit.
+ */
+export async function updateBridgeUser(): Promise<boolean> {
+  if (libraryId === null || !running) return false;
+  try {
+    const me = await phoenix.discord.me();
+    if (!me) {
+      phoenix.log.warn(
+        "sunbird-mcp: discord.me() returned null; the message length limit will use the 2,000/4,000 default",
+      );
+      return false;
+    }
+    const premiumType = Number(me.premium_type ?? 0) || 0;
+    const payload = {
+      id: String(me.id ?? ""),
+      username: String(me.username ?? ""),
+      global_name: me.global_name ?? null,
+      premium_type: premiumType,
+    };
+    const reply = callNative("sunbird_mcp_set_user", JSON.stringify(payload));
+    if (!reply || reply.ok !== true) {
+      throw new Error(reply?.error ?? "the native bridge refused the user info");
+    }
+    const limit = Number(reply.max_message_length) || (premiumType > 0 ? 4000 : 2000);
+    userLabel = String(me.global_name || me.username || "unknown");
+    messageLimit = limit;
+    phoenix.log.info(
+      `sunbird-mcp: signed in as ${userLabel} (${premiumType > 0 ? "Nitro" : "no Nitro"}, message limit ${limit} characters)`,
+    );
+    return true;
+  } catch (err) {
+    phoenix.log.warn(`sunbird-mcp: could not report the signed-in user: ${brief(errorText(err))}`);
+    return false;
   }
 }
 
@@ -195,6 +236,8 @@ export function stopBridge(): void {
   generation++;
   boundPort = null;
   boundUrl = null;
+  userLabel = null;
+  messageLimit = null;
   if (libraryId !== null) {
     try {
       callNative("sunbird_mcp_stop");
@@ -209,6 +252,8 @@ export function bridgeStatus(): {
   port: number;
   requestedPort: number;
   url: string;
+  user: string | null;
+  messageLimit: number | null;
   library: number | null;
   keys: number;
 } {
@@ -217,6 +262,8 @@ export function bridgeStatus(): {
     port: boundPort ?? bridgePort,
     requestedPort: bridgePort,
     url: boundUrl ?? `http://127.0.0.1:${bridgePort}/mcp`,
+    user: userLabel,
+    messageLimit,
     library: libraryId,
     keys: verifiers().length,
   };

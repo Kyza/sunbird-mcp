@@ -21,7 +21,7 @@ use tokio::runtime::Runtime;
 use crate::{
     auth::{self, RawKey},
     chain::OpResult,
-    server::AppState,
+    server::{AppState, UserInfo},
 };
 
 /// The loopback port the MCP server listens on.
@@ -362,6 +362,37 @@ pub unsafe extern "C" fn sunbird_mcp_set_keys(
             Err(error) => return failure(format!("invalid keys config: {error}")),
         };
         set_keys(config)
+    });
+}
+
+/// Sets the signed-in user info: `{id, username, global_name?, premium_type}`.
+///
+/// # Safety
+/// When non-null, `arg` must point to `len` readable bytes and `reply` must be a valid
+/// callback pointer that stays callable for the duration of the call.
+#[no_mangle]
+pub unsafe extern "C" fn sunbird_mcp_set_user(
+    arg: *const u8,
+    len: usize,
+    reply: Option<Reply>,
+    slot: *mut c_void,
+) {
+    ffi_reply(reply, slot, || {
+        let text = unsafe { text_of(arg, len) };
+        let user: UserInfo = match serde_json::from_str(&text) {
+            Ok(user) => user,
+            Err(error) => return failure(format!("invalid user config: {error}")),
+        };
+        if user.username.trim().is_empty() {
+            return failure("user config needs a username");
+        }
+        let guard = lock();
+        let Some(handle) = guard.as_ref() else {
+            return failure("the native bridge is not started");
+        };
+        let max_message_length = user.max_message_length();
+        handle.state.set_user(Some(user));
+        json!({"ok": true, "max_message_length": max_message_length})
     });
 }
 
@@ -756,6 +787,49 @@ mod tests {
         let cleared = call(sunbird_mcp_set_keys, r#"{"keys":[]}"#);
         assert_eq!(cleared, json!({"ok": true, "count": 0}));
         assert_eq!(status()["keys"], 0);
+        stop();
+    }
+
+    #[test]
+    fn setting_user_info_requires_a_running_bridge_and_reports_the_message_limit() {
+        let _guard = reset();
+        let before = call(sunbird_mcp_set_user, r#"{"id":"1","username":"alice"}"#);
+        assert_eq!(before["ok"], false);
+        assert!(before["error"].as_str().unwrap().contains("not started"));
+
+        let port = free_port();
+        assert_eq!(
+            call(
+                sunbird_mcp_start,
+                &format!(r#"{{"port":{port},"keys":[]}}"#)
+            )["ok"],
+            true
+        );
+        let bad = call(sunbird_mcp_set_user, r#"{"id":"1","username":""}"#);
+        assert_eq!(bad["ok"], false);
+        assert!(bad["error"].as_str().unwrap().contains("username"));
+
+        let nitro = call(
+            sunbird_mcp_set_user,
+            r#"{"id":"1","username":"alice","global_name":"Alice","premium_type":2}"#,
+        );
+        assert_eq!(nitro, json!({"ok": true, "max_message_length": 4000}));
+        assert_eq!(
+            lock()
+                .as_ref()
+                .unwrap()
+                .state
+                .user_info()
+                .unwrap()
+                .display(),
+            "Alice (@alice)"
+        );
+
+        let plain = call(
+            sunbird_mcp_set_user,
+            r#"{"id":"1","username":"alice","global_name":null,"premium_type":0}"#,
+        );
+        assert_eq!(plain, json!({"ok": true, "max_message_length": 2000}));
         stop();
     }
 

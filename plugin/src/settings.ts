@@ -197,6 +197,10 @@ function keysOptions(): ModalOptions {
   const status = bridgeStatus();
   renameTarget = keys[0]?.slug ?? null;
   renameTo = "";
+  const limit = status.messageLimit ?? 0;
+  const userLine = status.user
+    ? `Signed in as ${status.user}; message limit: ${String(limit).replace(/\B(?=(\d{3})+(?!\d))/g, ",")} characters (${limit > 2000 ? "Nitro" : "no Nitro"})`
+    : "Signed-in user not reported yet; message limit is 2,000 characters without Nitro or 4,000 with Nitro";
   const sections: Phoenix.PageSection[] = [
     {
       type: "code",
@@ -205,7 +209,7 @@ function keysOptions(): ModalOptions {
         status.running
           ? `Running on ${status.url}`
           : `Not running (port ${status.requestedPort}; check Sunbird's log for the native bridge error)`
-      }\nAPI keys: ${keys.length} (${keyringInUse() ? "system keychain" : "plugin storage"})\nAPI keys are shown only once, when generated. They cannot be copied or recovered here.`,
+      }\n${userLine}\nAPI keys: ${keys.length} (${keyringInUse() ? "system keychain" : "plugin storage"})\nAPI keys are shown only once, when generated. They cannot be copied or recovered here.`,
     },
   ];
   if (keys.length === 0) {

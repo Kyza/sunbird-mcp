@@ -25,6 +25,7 @@ Arguments and replies are UTF-8 JSON. Every export replies exactly once.
 | `sunbird_native_unload` (called by Sunbird) | — | stops the HTTP server |
 | `sunbird_mcp_start` | `{port?: number, keys: [{name?: string, verifier: string}]}` | `{ok: true, port, url, keys}` or `{ok: false, error}` |
 | `sunbird_mcp_set_keys` | `{keys: [{name?: string, verifier: string}]}` | `{ok: true, count}` or `{ok: false, error}` |
+| `sunbird_mcp_set_user` | `{id, username, global_name?, premium_type}` | `{ok: true, max_message_length}` or `{ok: false, error}` |
 | `sunbird_mcp_next` | ignored | one Op `{id, tool, op, args}`, or `null` when none is queued |
 | `sunbird_mcp_result` | `{id, ok, value?, error?}` | `{ok: true}` or `{ok: false, error}` |
 | `sunbird_mcp_status` | ignored | `{ok: true, running: boolean, port: number \| null, keys: number}` |
@@ -33,6 +34,10 @@ Arguments and replies are UTF-8 JSON. Every export replies exactly once.
 - `port` defaults to `8787`; the server always binds `127.0.0.1`.
 - `verifier` is a lowercase 128-digit hex SHA-512 of the UTF-8 API-key string. The bridge keeps only
   verifiers, never raw keys. `name` is 1–64 characters and defaults to `key-N`.
+- `sunbird_mcp_set_user` is called by the plugin after start (and after an account switch).
+  `premium_type` is Discord's value: `0` = no Nitro, `1`–`3` = a Nitro tier. The bridge answers
+  `max_message_length: 4000` when `premium_type > 0`, otherwise `2000`, and puts the signed-in user
+  and that limit in the MCP `initialize` instructions (and `/health`).
 - One Op is in flight at a time. The plugin polls `sunbird_mcp_next`, executes it, and reports the
   answer with `sunbird_mcp_result` before polling again. The plugin loop uses `phoenix.sleep(20)` when
   the queue is empty.
@@ -84,10 +89,17 @@ With no registered keys every request is refused (fail closed). Keys can be repl
 
 ```
 POST /mcp    MCP Streamable HTTP (rmcp, with_json_response(true))
-GET  /health → 200 {"ok":true,"port":<u16>,"keys":<usize>,"tools":19}
+GET  /health → 200 {"ok":true,"port":<u16>,"keys":<usize>,"tools":19,
+                     "user": <string|null>, "nitro": <bool|null>,
+                     "max_message_length": <2000|4000|null>}
 ```
 
 Both endpoints are behind the Bearer check and bound to `127.0.0.1` only.
+
+The MCP `initialize` result's `instructions` always states the Discord message limit: once the plugin
+reports the user it reads `Signed in as <user>. Discord message limit: 4,000 characters (Nitro).` or
+`2,000 characters (no Nitro).`; before that it says `2,000 characters without Nitro, 4,000 with
+Nitro` and points at `discord.me()`'s `premium_type`.
 
 ### Logging
 
@@ -103,6 +115,8 @@ Every MCP call is mirrored into Sunbird's plugin log (and therefore DevTools) th
 - Native bridge lifecycle logs `mcp bridge listening on http://127.0.0.1:<port>/mcp with <n> key(s)`,
   `mcp bridge API key verifiers replaced: <n> key(s)`, `mcp bridge stop requested`, and
   `mcp bridge unloading`.
+- The plugin logs `signed in as <name> (<Nitro|no Nitro>, message limit <n> characters)` after it
+  reports the user to the bridge.
 
 Levels use Sunbird's native encoding: `0` error, `1` warn, `2` info, `3` debug. The
 `Authorization` header and API keys are never logged. Tool arguments and results are logged in full
@@ -116,7 +130,7 @@ exact method enums, required arguments, validation and timeouts.
 
 | Tool | Methods / shape |
 |---|---|
-| `discord` | `authorize(options)`, `me()`, `voice(action)`, `request(path, init?)`, `get(path, init?)`, `delete(path, init?)`, `post(path, body?, init?)`, `put(path, body?, init?)`, `patch(path, body?, init?)` |
+| `discord` | `authorize(options)`, `me()`, `voice(action)`, `request(path, init?)`, `get(path, init?)`, `delete(path, init?)`, `post(path, body?, init?)`, `put(path, body?, init?)`, `patch(path, body?, init?)` — message limit is 2,000 characters without Nitro, 4,000 with Nitro (`discord.me()` returns `premium_type`; `0` = no Nitro) |
 | `ui` | `root()`, `node(id)`, `find(match)`, `findDown(root, match, maxDepth?)`, `dispatch(node, event, payload?)`, `patchProps(match, patch, options?)`, `update(node, props)`, `tree(from?, depth?)` (MCP helper built from `ui.root`/`ui.node`; depth defaults to 4 and is capped at 10) |
 | `messages` | `addLocal(channelId, content, options?)`, `updateLocal(message)`, `deleteLocal(channelId, id)` |
 | `gateway` | `dispatch(sig, payload)`, `enqueue(sig, payload)` (top-level `phoenix.dispatch` / `phoenix.enqueue`; `phoenix.gateway` itself only holds hook points and `onSend`) |

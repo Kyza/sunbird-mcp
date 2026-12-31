@@ -3,6 +3,8 @@
 Control your own Discord from an AI agent on the same desktop — no bot token, no OAuth.
 A [Sunbird](https://sunbird.tools) plugin loads a native bridge inside Discord and serves a local MCP server that mirrors Sunbird's `phoenix` JavaScript API.
 
+> **Disclaimer:** This plugin controls your own Discord account and includes an `eval` Tool that runs arbitrary JavaScript. The author is not responsible for any abuse of this plugin.
+
 ## Install
 
 Requirements: Sunbird **v0.8.9+** and Discord running.
@@ -69,6 +71,7 @@ flowchart LR
 2. It loads the **Bridge** (a Rust cdylib) with `phoenix.native.load(url, sha256)`.
 3. The Bridge authenticates each caller, turns a Tool call into an **Op**, and queues it.
 4. The Plugin polls `sunbird_mcp_next`, executes the Op against `phoenix.*`, and posts the result with `sunbird_mcp_result`.
+5. On startup (and account switch) the Plugin reports the signed-in user's `premium_type` to the Bridge, so every MCP agent sees whether the account has Nitro and therefore a **2,000** or **4,000** character message limit in the server instructions, `/health`, and the API Keys panel.
 
 ```mermaid
 sequenceDiagram
@@ -141,3 +144,7 @@ cd plugin && npm run typecheck && npm run build && npm test && cd ..
 Tests cover the Rust bridge and HTTP acceptance path (`bridge/tests/acceptance.rs`), drift against Sunbird's `phoenix.d.ts` (`bridge/tests/phoenix_inventory.rs`), the plugin bundle (`plugin/test/plugin.test.mjs`), and the real native ABI (`scripts/native-smoke.py`).
 
 See [PROTOCOL.md](PROTOCOL.md) for the native ABI and wire format, [AGENTS.md](AGENTS.md) for development rules, and [reference/phoenix.d.ts](reference/phoenix.d.ts) for Sunbird's API types.
+
+## License
+
+MIT — see [LICENSE](LICENSE).
