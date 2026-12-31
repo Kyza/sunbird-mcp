@@ -108,6 +108,8 @@ sequenceDiagram
 
 One MCP Tool per Sunbird `phoenix` namespace, plus `eval`. Multi-method Tools take a `method` field plus the JS API's arguments.
 
+For any Discord API action not mirrored as a method, call the `discord` Tool with the endpoint path — see the [Discord API docs](https://discord.com/developers/docs/intro). `eval` evaluates an expression with `phoenix` in scope — see the [Sunbird plugin API types](https://github.com/sunbird-tools/sunbird/blob/main/crates/runtime/phoenix.d.ts).
+
 | Tool | What it reaches |
 |---|---|
 | `discord` | `authorize`, `me`, `voice`, `request`, `get`, `post`, `put`, `patch`, `delete` |

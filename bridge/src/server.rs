@@ -92,7 +92,7 @@ fn format_limit(limit: u32) -> String {
 /// The MCP `initialize` instructions every agent receives.
 pub fn instructions(user: Option<&UserInfo>) -> String {
     let base =
-        "Discord through Sunbird's plugin API. Send Authorization: Bearer <api key> on every request.";
+        "Discord through Sunbird's plugin API. Send Authorization: Bearer <api key> on every request. For any Discord action not mirrored as a Tool method, call the `discord` Tool with the REST endpoint and method; Discord API docs: https://discord.com/developers/docs/intro. Use `eval` (an expression with `phoenix` in scope; wrap statements or return in an IIFE) for anything else; Sunbird plugin API types: https://github.com/sunbird-tools/sunbird/blob/main/crates/runtime/phoenix.d.ts.";
     match user {
         Some(user) => format!(
             "{base} Signed in as {}. Discord message limit: {} characters ({}).",
@@ -356,6 +356,16 @@ mod tests {
         let text = instructions(Some(&nitro));
         assert!(text.contains("Signed in as Alice (@alice)"), "{text}");
         assert!(text.contains("4,000 characters (Nitro)"), "{text}");
+        assert!(
+            text.contains("https://discord.com/developers/docs/intro"),
+            "{text}"
+        );
+        assert!(
+            text.contains(
+                "https://github.com/sunbird-tools/sunbird/blob/main/crates/runtime/phoenix.d.ts"
+            ),
+            "{text}"
+        );
         assert_eq!(nitro.max_message_length(), 4000);
 
         let plain = UserInfo {
