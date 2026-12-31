@@ -23,7 +23,7 @@ flowchart LR
   Bridge -->|"MCP JSON-RPC result"| Client
 ```
 
-1. The **Plugin** generates named API keys and stores only their SHA-256 verifiers.
+1. The **Plugin** generates named API keys and stores only their SHA-512 verifiers.
 2. It loads the **Bridge** (a Rust cdylib) with `phoenix.native.load(url, sha256)`.
 3. The Bridge authenticates each caller, turns a Tool call into an **Op**, and queues it.
 4. The Plugin polls `sunbird_mcp_next`, executes the Op against `phoenix.*`, and posts the result with `sunbird_mcp_result`.
@@ -36,7 +36,7 @@ sequenceDiagram
     participant S as Sunbird phoenix
 
     C->>B: POST /mcp (Authorization: Bearer key)
-    B->>B: SHA-256(key) vs registered verifiers
+    B->>B: SHA-512(key) vs registered verifiers
     alt Missing or wrong key
         B-->>C: 401 Unauthorized
     else Valid key
@@ -55,7 +55,7 @@ sequenceDiagram
 Generate a key in **Sunbird → Settings → sunbird-mcp → Generate API Key**.
 
 - The key is copied to your clipboard and shown **once** in a naming dialog.
-- Only its SHA-256 verifier is stored — in the system keychain when available, otherwise plugin storage.
+- Only its SHA-512 verifier is stored — in the system keychain when available, otherwise plugin storage.
 - It can never be shown or copied again.
 - Keys can be renamed and revoked from **Show API Keys**.
 

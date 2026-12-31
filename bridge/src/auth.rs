@@ -1,12 +1,12 @@
 //! API-key verification.
 //!
-//! The plugin generates and stores the keys. The native bridge only ever receives SHA-256
+//! The plugin generates and stores the keys. The native bridge only ever receives SHA-512
 //! verifiers, so it cannot recover or display a key.
 
 use serde::Deserialize;
-use sha2::{Digest, Sha256};
+use sha2::{Digest, Sha512};
 
-/// A named SHA-256 verifier supplied by the plugin for one API key.
+/// A named SHA-512 verifier supplied by the plugin for one API key.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 pub struct KeyVerifier {
     #[serde(default)]
@@ -22,9 +22,9 @@ pub struct RawKey {
     pub verifier: String,
 }
 
-/// Lowercase hex SHA-256 of `input`.
-pub fn sha256_hex(input: &str) -> String {
-    let digest = Sha256::digest(input.as_bytes());
+/// Lowercase hex SHA-512 of `input`.
+pub fn sha512_hex(input: &str) -> String {
+    let digest = Sha512::digest(input.as_bytes());
     digest.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
@@ -40,7 +40,7 @@ pub fn ct_eq(a: &[u8], b: &[u8]) -> bool {
 }
 
 /// Turns raw JSON keys into validated verifiers. Names are 1–64 characters; verifiers are
-/// exactly 64 hexadecimal digits.
+/// exactly 128 hexadecimal digits.
 pub fn normalize(raw: Vec<RawKey>) -> Result<Vec<KeyVerifier>, String> {
     raw.into_iter()
         .enumerate()
@@ -54,9 +54,9 @@ pub fn normalize(raw: Vec<RawKey>) -> Result<Vec<KeyVerifier>, String> {
                 return Err(format!("key name {:?} is longer than 64 characters", name));
             }
             let verifier = key.verifier.trim().to_ascii_lowercase();
-            if verifier.len() != 64 || !verifier.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            if verifier.len() != 128 || !verifier.bytes().all(|byte| byte.is_ascii_hexdigit()) {
                 return Err(format!(
-                    "key {name:?} has an invalid verifier (expected 64 hex digits)"
+                    "key {name:?} has an invalid verifier (expected 128 hex digits)"
                 ));
             }
             Ok(KeyVerifier { name, verifier })
@@ -71,7 +71,7 @@ pub fn verify(keys: &[KeyVerifier], token: &str) -> Option<String> {
     if token.is_empty() {
         return None;
     }
-    let digest = sha256_hex(token);
+    let digest = sha512_hex(token);
     let mut matched: Option<String> = None;
     for key in keys {
         if ct_eq(digest.as_bytes(), key.verifier.as_bytes()) && matched.is_none() {
@@ -88,7 +88,7 @@ mod tests {
     fn key(name: &str, token: &str) -> KeyVerifier {
         KeyVerifier {
             name: name.to_string(),
-            verifier: sha256_hex(token),
+            verifier: sha512_hex(token),
         }
     }
 
@@ -105,10 +105,10 @@ mod tests {
     }
 
     #[test]
-    fn sha256_matches_a_known_vector() {
+    fn sha512_matches_a_known_vector() {
         assert_eq!(
-            sha256_hex("abc"),
-            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+            sha512_hex("abc"),
+            "ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f"
         );
     }
 
@@ -137,14 +137,14 @@ mod tests {
         let name = "🔑".repeat(64);
         let keys = normalize(vec![RawKey {
             name: Some(name.clone()),
-            verifier: "ab".repeat(32),
+            verifier: "ab".repeat(64),
         }])
         .unwrap();
         assert_eq!(keys[0].name, name);
 
         let rejected = normalize(vec![RawKey {
             name: Some("🔑".repeat(65)),
-            verifier: "ab".repeat(32),
+            verifier: "ab".repeat(64),
         }])
         .unwrap_err();
         assert!(rejected.contains("longer than 64"), "{rejected}");
@@ -155,36 +155,44 @@ mod tests {
         let keys = normalize(vec![
             RawKey {
                 name: None,
-                verifier: "AB".repeat(32),
+                verifier: "AB".repeat(64),
             },
             RawKey {
                 name: Some("  hermes ".into()),
-                verifier: "cd".repeat(32),
+                verifier: "cd".repeat(64),
             },
         ])
         .unwrap();
         assert_eq!(keys[0].name, "key-1");
-        assert_eq!(keys[0].verifier, "ab".repeat(32));
+        assert_eq!(keys[0].verifier, "ab".repeat(64));
         assert_eq!(keys[1].name, "hermes");
-        assert_eq!(keys[1].verifier, "cd".repeat(32));
+        assert_eq!(keys[1].verifier, "cd".repeat(64));
 
         let short = normalize(vec![RawKey {
             name: Some("bad".into()),
             verifier: "abcd".into(),
         }])
         .unwrap_err();
-        assert!(short.contains("64 hex digits"), "{short}");
+        assert!(short.contains("128 hex digits"), "{short}");
+
+        // Legacy SHA-256 verifiers are 64 hex digits and must be rejected, not accepted.
+        let legacy = normalize(vec![RawKey {
+            name: Some("legacy".into()),
+            verifier: "ab".repeat(32),
+        }])
+        .unwrap_err();
+        assert!(legacy.contains("128 hex digits"), "{legacy}");
 
         let non_hex = normalize(vec![RawKey {
             name: Some("bad".into()),
-            verifier: "zz".repeat(32),
+            verifier: "zz".repeat(64),
         }])
         .unwrap_err();
-        assert!(non_hex.contains("64 hex digits"), "{non_hex}");
+        assert!(non_hex.contains("128 hex digits"), "{non_hex}");
 
         let long_name = normalize(vec![RawKey {
             name: Some("n".repeat(65)),
-            verifier: "ab".repeat(32),
+            verifier: "ab".repeat(64),
         }])
         .unwrap_err();
         assert!(long_name.contains("longer than 64"), "{long_name}");

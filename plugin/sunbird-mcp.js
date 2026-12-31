@@ -60,6 +60,11 @@
       throw new RangeError('"output" expected length >= ' + min);
     }
   }
+  function clean(...arrays) {
+    for (let i = 0; i < arrays.length; i++) {
+      arrays[i].fill(0);
+    }
+  }
   function createView(arr) {
     return new DataView(arr.buffer, arr.byteOffset, arr.byteLength);
   }
@@ -244,151 +249,196 @@
       return this._cloneInto();
     }
   };
-  function _primeRoots(out, fn, check) {
-    let h = 0;
-    for (let p = 2, i = 0; i < out.length; p++) {
-      let d = 2;
-      while (p % d)
-        d++;
-      if (d === p) {
-        const w = fn(p) % 1 * 2 ** 32 | 0;
-        out[i++] = w;
-        h = (h << 5) - h + w | 0;
-      }
-    }
-    if (h !== check)
-      throw new Error("invalid SHA2 constants");
-    return out;
-  }
-  var SHA256_IV = /* @__PURE__ */ _primeRoots(
-    /* @__PURE__ */ new Uint32Array(8),
-    Math.sqrt,
-    -1516613119
-  );
+  var SHA512_IV = /* @__PURE__ */ Uint32Array.from([
+    1779033703,
+    4089235720,
+    3144134277,
+    2227873595,
+    1013904242,
+    4271175723,
+    2773480762,
+    1595750129,
+    1359893119,
+    2917565137,
+    2600822924,
+    725511199,
+    528734635,
+    4215389547,
+    1541459225,
+    327033209
+  ]);
 
   // node_modules/@noble/hashes/sha2.js
-  var SHA256_K = /* @__PURE__ */ _primeRoots(
-    /* @__PURE__ */ new Int32Array(64),
-    Math.cbrt,
-    -366505483
-  );
-  var SHA256_W = /* @__PURE__ */ new Int32Array(/* @__PURE__ */ new ArrayBuffer(64));
-  var sha256OneShotBusy = false;
   function setBig32(out, pos, word) {
     out[pos] = word >>> 24;
     out[pos + 1] = word >>> 16;
     out[pos + 2] = word >>> 8;
     out[pos + 3] = word;
   }
-  var SHA256_S = /* @__PURE__ */ new Int32Array(8);
-  function sha256Compress(S, W) {
-    let A = S[0], B = S[1], C = S[2], D = S[3], E = S[4], F = S[5], G = S[6], H = S[7];
-    let T1 = 0, T2 = 0;
-    for (let i = 0; i < 64; i += 2) {
-      const j = i & 15;
-      let w0 = W[j];
-      if (i >= 16) {
-        const W15 = W[j + 1 & 15], W2 = W[j + 14 & 15];
-        w0 = (w0 + ((W15 >>> 7 | W15 << 25) ^ (W15 >>> 18 | W15 << 14) ^ W15 >>> 3) | 0) + (W[j + 9 & 15] + ((W2 >>> 17 | W2 << 15) ^ (W2 >>> 19 | W2 << 13) ^ W2 >>> 10) | 0) | 0;
-        W[j] = w0;
-      }
-      T1 = ((H + SHA256_K[i] | 0) + w0 | 0) + (G ^ E & (F ^ G)) | 0;
-      T1 = T1 + ((E >>> 6 | E << 26) ^ (E >>> 11 | E << 21) ^ (E >>> 25 | E << 7)) | 0;
-      T2 = ((A >>> 2 | A << 30) ^ (A >>> 13 | A << 19) ^ (A >>> 22 | A << 10)) + (A & B ^ C & (A ^ B)) | 0;
-      H = G;
-      G = F;
-      F = E;
-      E = D + T1 | 0;
-      D = C;
-      C = B;
-      B = A;
-      A = T1 + T2 | 0;
-      const j1 = i + 1 & 15;
-      let w1 = W[j1];
-      if (i >= 16) {
-        const W15 = W[j1 + 1 & 15], W2 = W[j1 + 14 & 15];
-        w1 = (w1 + ((W15 >>> 7 | W15 << 25) ^ (W15 >>> 18 | W15 << 14) ^ W15 >>> 3) | 0) + (W[j1 + 9 & 15] + ((W2 >>> 17 | W2 << 15) ^ (W2 >>> 19 | W2 << 13) ^ W2 >>> 10) | 0) | 0;
-        W[j1] = w1;
-      }
-      T1 = ((H + SHA256_K[i + 1] | 0) + w1 | 0) + (G ^ E & (F ^ G)) | 0;
-      T1 = T1 + ((E >>> 6 | E << 26) ^ (E >>> 11 | E << 21) ^ (E >>> 25 | E << 7)) | 0;
-      T2 = ((A >>> 2 | A << 30) ^ (A >>> 13 | A << 19) ^ (A >>> 22 | A << 10)) + (A & B ^ C & (A ^ B)) | 0;
-      H = G;
-      G = F;
-      F = E;
-      E = D + T1 | 0;
-      D = C;
-      C = B;
-      B = A;
-      A = T1 + T2 | 0;
+  var SHA512_K = /* @__PURE__ */ (() => {
+    const K = new Uint32Array(160);
+    const big = BigInt;
+    const _2n = big(2);
+    const _3n = big(3);
+    const _2_32n = big(2 ** 32);
+    for (let p = 2, i = 0; i < 160; p++) {
+      let d = 2;
+      while (p % d)
+        d++;
+      if (d < p)
+        continue;
+      const n = big(p) << big(192);
+      let y = big(Math.ceil(Math.cbrt(p) * 2 ** 40)) << big(24);
+      let x;
+      do {
+        x = y;
+        y = (_2n * x + n / (x * x)) / _3n;
+      } while (y < x);
+      K[i++] = Number(x / _2_32n);
+      K[i++] = Number(x % _2_32n);
     }
-    S[0] = A + S[0] | 0;
-    S[1] = B + S[1] | 0;
-    S[2] = C + S[2] | 0;
-    S[3] = D + S[3] | 0;
-    S[4] = E + S[4] | 0;
-    S[5] = F + S[5] | 0;
-    S[6] = G + S[6] | 0;
-    S[7] = H + S[7] | 0;
-  }
-  function sha256OneShotCore(input, len, IV, outputLen, W, S) {
-    S.set(IV);
-    for (let start = 0; ; start += 64) {
-      const blockLen = Math.min(64, Math.max(0, len - start));
-      let pos = 0;
-      for (; pos + 4 <= blockLen; pos += 4) {
-        const offset = start + pos;
-        W[pos >>> 2] = input[offset] << 24 | input[offset + 1] << 16 | input[offset + 2] << 8 | input[offset + 3];
+    return K;
+  })();
+  var SHA512_W_H = /* @__PURE__ */ new Uint32Array(16);
+  var SHA512_W_L = /* @__PURE__ */ new Uint32Array(16);
+  var SHA512_S = /* @__PURE__ */ new Int32Array(16);
+  var sha512OneShotBusy = false;
+  function sha512Compress(S, Wh, Wl) {
+    let Ah = S[0] | 0;
+    let Al = S[1] | 0;
+    let Bh = S[2] | 0;
+    let Bl = S[3] | 0;
+    let Ch = S[4] | 0;
+    let Cl = S[5] | 0;
+    let Dh = S[6] | 0;
+    let Dl = S[7] | 0;
+    let Eh = S[8] | 0;
+    let El = S[9] | 0;
+    let Fh = S[10] | 0;
+    let Fl = S[11] | 0;
+    let Gh = S[12] | 0;
+    let Gl = S[13] | 0;
+    let Hh = S[14] | 0;
+    let Hl = S[15] | 0;
+    for (let i = 0; i < 80; i++) {
+      const j = i & 15;
+      if (i >= 16) {
+        const xh = Wh[j + 1 & 15];
+        const xl = Wl[j + 1 & 15];
+        const yh = Wh[j + 14 & 15];
+        const yl = Wl[j + 14 & 15];
+        const s0h = xh >>> 1 ^ xl << 31 ^ xh >>> 8 ^ xl << 24 ^ xh >>> 7;
+        const s0l = xh << 31 ^ xl >>> 1 ^ xh << 24 ^ xl >>> 8 ^ xh << 25 ^ xl >>> 7;
+        const s1h = yh >>> 19 ^ yl << 13 ^ yh << 3 ^ yl >>> 29 ^ yh >>> 6;
+        const s1l = yh << 13 ^ yl >>> 19 ^ yh >>> 29 ^ yl << 3 ^ yh << 26 ^ yl >>> 6;
+        const lo = Wl[j + 9 & 15] + Wl[j] + (s0l >>> 0) + (s1l >>> 0);
+        Wh[j] = Wh[j + 9 & 15] + Wh[j] + s0h + s1h + (lo / 2 ** 32 | 0);
+        Wl[j] = lo;
       }
-      for (let i = pos >>> 2; i < 16; i++)
-        W[i] = 0;
-      let word = 0;
-      let shift = 24;
-      for (; pos < blockLen; pos++, shift -= 8)
-        word |= input[start + pos] << shift;
-      if (len >= start && blockLen < 64)
-        W[pos >>> 2] = word | 128 << shift;
-      const last = len - start < 56;
-      if (last)
-        W[15] = len * 8;
-      sha256Compress(S, W);
-      if (last)
-        break;
+      const S1h = Eh >>> 14 ^ El << 18 ^ Eh >>> 18 ^ El << 14 ^ Eh << 23 ^ El >>> 9;
+      const S1l = Eh << 18 ^ El >>> 14 ^ Eh << 14 ^ El >>> 18 ^ Eh >>> 9 ^ El << 23;
+      const t1l = (Hl >>> 0) + SHA512_K[2 * i + 1] + Wl[j] + ((Gl ^ El & (Fl ^ Gl)) >>> 0) + (S1l >>> 0);
+      const T1h = Hh + SHA512_K[2 * i] + Wh[j] + (Gh ^ Eh & (Fh ^ Gh)) + S1h;
+      const S0h = Ah >>> 28 ^ Al << 4 ^ Ah << 30 ^ Al >>> 2 ^ Ah << 25 ^ Al >>> 7;
+      const S0l = Ah << 4 ^ Al >>> 28 ^ Ah >>> 2 ^ Al << 30 ^ Ah >>> 7 ^ Al << 25;
+      const MAJh = Ah & Bh ^ Ch & (Ah ^ Bh);
+      const MAJl = Al & Bl ^ Cl & (Al ^ Bl);
+      Hh = Gh;
+      Hl = Gl;
+      Gh = Fh;
+      Gl = Fl;
+      Fh = Eh;
+      Fl = El;
+      const el = (Dl >>> 0) + t1l;
+      Eh = Dh + T1h + (el / 2 ** 32 | 0) | 0;
+      El = el | 0;
+      Dh = Ch;
+      Dl = Cl;
+      Ch = Bh;
+      Cl = Bl;
+      Bh = Ah;
+      Bl = Al;
+      const al = t1l + (S0l >>> 0) + (MAJl >>> 0);
+      Ah = T1h + S0h + MAJh + (al / 2 ** 32 | 0) | 0;
+      Al = al | 0;
+    }
+    let l = (S[1] >>> 0) + (Al >>> 0);
+    S[0] += Ah + (l / 2 ** 32 | 0);
+    S[1] = l;
+    l = (S[3] >>> 0) + (Bl >>> 0);
+    S[2] += Bh + (l / 2 ** 32 | 0);
+    S[3] = l;
+    l = (S[5] >>> 0) + (Cl >>> 0);
+    S[4] += Ch + (l / 2 ** 32 | 0);
+    S[5] = l;
+    l = (S[7] >>> 0) + (Dl >>> 0);
+    S[6] += Dh + (l / 2 ** 32 | 0);
+    S[7] = l;
+    l = (S[9] >>> 0) + (El >>> 0);
+    S[8] += Eh + (l / 2 ** 32 | 0);
+    S[9] = l;
+    l = (S[11] >>> 0) + (Fl >>> 0);
+    S[10] += Fh + (l / 2 ** 32 | 0);
+    S[11] = l;
+    l = (S[13] >>> 0) + (Gl >>> 0);
+    S[12] += Gh + (l / 2 ** 32 | 0);
+    S[13] = l;
+    l = (S[15] >>> 0) + (Hl >>> 0);
+    S[14] += Hh + (l / 2 ** 32 | 0);
+    S[15] = l;
+  }
+  function sha512PaddedWord(input, len, pos) {
+    if (pos + 4 <= len)
+      return input[pos] << 24 | input[pos + 1] << 16 | input[pos + 2] << 8 | input[pos + 3];
+    let word = 0;
+    for (let k = 0; k < 4 && pos + k <= len; k++)
+      word |= (pos + k < len ? input[pos + k] : 128) << 24 - 8 * k;
+    return word;
+  }
+  function sha512OneShotCore(input, len, IV, outputLen, S, Wh, Wl) {
+    S.set(IV);
+    const end = len < 112 ? 128 : 256;
+    for (let block = 0; block < end; block += 128) {
+      for (let i = 0; i < 16; i++) {
+        Wh[i] = sha512PaddedWord(input, len, block + i * 8);
+        Wl[i] = sha512PaddedWord(input, len, block + i * 8 + 4);
+      }
+      if (block + 128 === end)
+        Wl[15] = len * 8;
+      sha512Compress(S, Wh, Wl);
     }
     const out = new Uint8Array(outputLen);
     for (let pos = 0; pos < outputLen; pos += 4)
       setBig32(out, pos, S[pos >>> 2]);
     return out;
   }
-  function sha256HashOneShot(input, len, IV, outputLen) {
-    const shared = !sha256OneShotBusy;
-    const W = shared ? SHA256_W : new Int32Array(16);
-    const S = shared ? SHA256_S : new Int32Array(8);
+  function sha512HashOneShot(input, len, IV, outputLen) {
+    const shared = !sha512OneShotBusy;
+    const S = shared ? SHA512_S : new Int32Array(16);
+    const Wh = shared ? SHA512_W_H : new Uint32Array(16);
+    const Wl = shared ? SHA512_W_L : new Uint32Array(16);
     if (shared)
-      sha256OneShotBusy = true;
+      sha512OneShotBusy = true;
     try {
-      return sha256OneShotCore(input, len, IV, outputLen, W, S);
+      return sha512OneShotCore(input, len, IV, outputLen, S, Wh, Wl);
     } finally {
-      for (let i = 0; i < 16; i++)
-        W[i] = 0;
-      for (let i = 0; i < 8; i++)
-        S[i] = 0;
+      clean(S, Wh, Wl);
       if (shared)
-        sha256OneShotBusy = false;
+        sha512OneShotBusy = false;
     }
   }
-  function sha256Wrap(stateful, IV) {
+  function sha512Wrap(stateful, IV) {
     const outputLen = stateful.outputLen;
-    return _wrapShortHash(stateful, 119, (input, len) => sha256HashOneShot(input, len, IV, outputLen));
+    return _wrapShortHash(stateful, 239, (input, len) => sha512HashOneShot(input, len, IV, outputLen));
   }
-  var SHA2_32B = class extends HashMD {
-    // Chaining value in one Int32Array(8), updated in place by the shared sha256Compress().
+  var SHA2_64B = class extends HashMD {
+    // Chaining value as sixteen high/low u32 halves: Ah, Al, Bh, Bl, ..., Hh, Hl. The shared
+    // compressor updates it in place, so `process()` copies no state in or out. Int32Array matches
+    // the compressor's other callers (one element type at every call site).
     S;
     constructor(outputLen, IV) {
-      super(64, outputLen, 8, false);
-      const S = new Int32Array(8);
-      S.set(IV);
-      this.S = S;
+      super(128, outputLen, 16, false);
+      this.S = new Int32Array(IV);
     }
     get() {
       return this.S;
@@ -398,29 +448,28 @@
       return this._cloneIntoMeta(to);
     }
     process(view, offset) {
-      for (let i = 0; i < 16; i++, offset += 4)
-        SHA256_W[i] = view.getInt32(offset, false);
-      sha256Compress(this.S, SHA256_W);
+      for (let i = 0; i < 16; i++, offset += 8) {
+        SHA512_W_H[i] = view.getUint32(offset);
+        SHA512_W_L[i] = view.getUint32(offset + 4);
+      }
+      sha512Compress(this.S, SHA512_W_H, SHA512_W_L);
     }
     roundClean() {
-      for (let i = 0; i < 16; i++)
-        SHA256_W[i] = 0;
+      clean(SHA512_W_H, SHA512_W_L);
     }
     destroy() {
       this.destroyed = true;
-      this.buffer.fill(0);
-      for (let i = 0; i < 8; i++)
-        this.S[i] = 0;
+      clean(this.buffer, this.S);
     }
   };
-  var _SHA256 = class extends SHA2_32B {
+  var _SHA512 = class extends SHA2_64B {
     constructor() {
-      super(32, SHA256_IV);
+      super(64, SHA512_IV);
     }
   };
-  var sha256 = /* @__PURE__ */ sha256Wrap(
-    /* @__PURE__ */ _createHasher(() => new _SHA256(), /* @__PURE__ */ oidNist(1)),
-    SHA256_IV
+  var sha512 = /* @__PURE__ */ sha512Wrap(
+    /* @__PURE__ */ _createHasher(() => new _SHA512(), /* @__PURE__ */ oidNist(3)),
+    SHA512_IV
   );
 
   // src/bytes.ts
@@ -542,7 +591,7 @@
   var SECRET_NAME = /^[A-Za-z0-9_-]{1,64}$/;
   var SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
   var RAW_KEY = /^sbmcp_[0-9a-f]{64}$/;
-  var VERIFIER = /^[0-9a-f]{64}$/;
+  var VERIFIER = /^[0-9a-f]{128}$/;
   var records = [];
   var loaded = false;
   var loading = null;
@@ -565,7 +614,7 @@
     return keyring;
   }
   function verifierFor(key) {
-    return bytesToHex(sha256(utf8Encode(key)));
+    return bytesToHex(sha512(utf8Encode(key)));
   }
   function verifiers() {
     return records.map((record) => ({ name: record.name, verifier: record.verifier }));
@@ -1044,7 +1093,7 @@
     try {
       libraryId = await phoenix.native.load(
         "https://github.com/sunbird-mcp/sunbird-mcp/releases/latest/download/libsunbird_mcp.so",
-        "ccd887c129df4697fa35933428112ea2a1e96b3bb35400b279758a04ba6e4f3f"
+        "087f2e662854dee2bf504346a911e41366d2c3dd28654fc0ee550ae3f5b43b81"
       );
       if (stopped) {
         try {
@@ -1193,7 +1242,7 @@
           type: "notice",
           variant: "danger",
           title: "Copy This API Key Now",
-          text: `This is the only time API key "${record.name}" will be shown. The plugin stores only its SHA-256 verifier, so the key cannot be recovered later.`
+          text: `This is the only time API key "${record.name}" will be shown. The plugin stores only its SHA-512 verifier, so the key cannot be recovered later.`
         },
         { type: "code", title: record.name, text: record.key },
         {
@@ -1402,7 +1451,7 @@ Verifier ${record.verifier.slice(0, 16)}\u2026`
     generate_key: {
       type: "button",
       title: "Generate API Key",
-      description: "Generate an API key, copy it to the clipboard, and open the naming dialog. The key is shown only once; only its SHA-256 verifier is stored.",
+      description: "Generate an API key, copy it to the clipboard, and open the naming dialog. The key is shown only once; only its SHA-512 verifier is stored.",
       onPress: () => {
         void generateAndShow();
       }

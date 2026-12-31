@@ -1,7 +1,7 @@
 //! The loopback MCP server.
 //!
 //! Every `/mcp` and `/health` request must carry `Authorization: Bearer <api-key>`; the API key
-//! is verified against the SHA-256 verifiers the plugin registered, and no raw key ever reaches
+//! is verified against the SHA-512 verifiers the plugin registered, and no raw key ever reaches
 //! this process.
 
 use std::{
@@ -237,7 +237,7 @@ mod tests {
             8787,
             vec![KeyVerifier {
                 name: "hermes".into(),
-                verifier: auth::sha256_hex("good-key"),
+                verifier: auth::sha512_hex("good-key"),
             }],
         );
         let mut headers = HeaderMap::new();

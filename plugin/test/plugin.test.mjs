@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 import { load, makeBridge, settle, source, waitFor } from "./fake.mjs";
 
-const sha256Hex = (text) => createHash("sha256").update(text, "utf8").digest("hex");
+const sha512Hex = (text) => createHash("sha512").update(text, "utf8").digest("hex");
 
 async function loaded(options = {}) {
   const b = makeBridge(options);
@@ -122,7 +122,7 @@ test("generating a key copies it, opens the naming modal, stores only its verifi
 
   const raw = b.copied[0];
   assert.match(raw, /^sbmcp_[0-9a-f]{64}$/);
-  const verifier = sha256Hex(raw);
+  const verifier = sha512Hex(raw);
   const modal = b.pages[0];
   assert.equal(b.keysUpdates.at(-1)[0].name, "key-1");
   assert.deepEqual(b.keysUpdates.at(-1), [{ name: "key-1", verifier }]);
@@ -198,8 +198,8 @@ test("the keys page never shows a key again, but can rename and revoke keys", as
     ["renamed", "key-2"],
   );
   assert.deepEqual(b.keysUpdates.at(-1), [
-    { name: "renamed", verifier: sha256Hex(raw1) },
-    { name: "key-2", verifier: sha256Hex(raw2) },
+    { name: "renamed", verifier: sha512Hex(raw1) },
+    { name: "key-2", verifier: sha512Hex(raw2) },
   ]);
   assert.match(JSON.stringify(b.pages.at(-1)), /renamed/);
 
@@ -208,7 +208,7 @@ test("the keys page never shows a key again, but can rename and revoke keys", as
   pageButtons(refreshed).find((button) => button.label === "Revoke renamed").onPress();
   await waitFor(() => b.pages.length === pagesBeforeRevoke + 1);
   assert.equal(b.secretsData["sunbird-mcp-key-key-1"], undefined);
-  assert.deepEqual(b.keysUpdates.at(-1), [{ name: "key-2", verifier: sha256Hex(raw2) }]);
+  assert.deepEqual(b.keysUpdates.at(-1), [{ name: "key-2", verifier: sha512Hex(raw2) }]);
   b.unload();
 });
 
@@ -275,7 +275,7 @@ test("without a system keychain the verifier falls back to plugin storage and st
   b.schema.generate_key.onPress();
   await waitFor(() => b.keysUpdates.length === 1);
   const raw = b.copied[0];
-  const verifier = sha256Hex(raw);
+  const verifier = sha512Hex(raw);
   assert.equal(b.storageData["sunbird-mcp-key-key-1"], verifier);
   assert.equal(b.secretsData["sunbird-mcp-key-key-1"], undefined);
   assert.deepEqual(b.keysUpdates.at(-1), [{ name: "key-1", verifier }]);
@@ -300,7 +300,7 @@ test("key generation uses 32 random bytes, a valid secret name, and stores no ke
   assert.deepEqual(Object.keys(index[0]).sort(), ["createdAt", "name", "slug"]);
   assert.equal(index[0].name, "key-1");
   assert.equal(index[0].slug, "key-1");
-  assert.equal(b.secretsData["sunbird-mcp-key-key-1"], sha256Hex(expected));
+  assert.equal(b.secretsData["sunbird-mcp-key-key-1"], sha512Hex(expected));
   assert.doesNotMatch(JSON.stringify(index), new RegExp(raw));
 
   for (const call of b.secretCalls) {
@@ -362,7 +362,7 @@ test("keys persist across a reload, in the keychain or migrated from plugin stor
   b1.schema.generate_key.onPress();
   await waitFor(() => b1.keysUpdates.length === 1);
   const raw1 = b1.copied[0];
-  const verifier1 = sha256Hex(raw1);
+  const verifier1 = sha512Hex(raw1);
   assert.equal(b1.secretsData["sunbird-mcp-key-key-1"], verifier1);
   b1.unload();
 
@@ -382,7 +382,7 @@ test("keys persist across a reload, in the keychain or migrated from plugin stor
   b3.schema.generate_key.onPress();
   await waitFor(() => b3.keysUpdates.length === 1);
   const raw3 = b3.copied[0];
-  const verifier3 = sha256Hex(raw3);
+  const verifier3 = sha512Hex(raw3);
   assert.equal(b3.storageData["sunbird-mcp-key-key-1"], verifier3);
   b3.unload();
 
@@ -413,7 +413,7 @@ test("a raw key stored by an older build becomes a one-time verifier on load", a
   load(b);
   await waitFor(() => b.startConfig !== null);
   await settle();
-  const verifier = sha256Hex(raw);
+  const verifier = sha512Hex(raw);
   assert.deepEqual(b.startConfig.keys, [{ name: "old", verifier }]);
   assert.equal(b.secretsData["sunbird-mcp-key-old"], verifier);
   assert.equal(b.storageData["sunbird-mcp-key-old"], undefined);
@@ -434,7 +434,7 @@ test("a keychain write failure mid-generation falls back to plugin storage and s
   await settle();
 
   const raw = b.copied[0];
-  const verifier = sha256Hex(raw);
+  const verifier = sha512Hex(raw);
   assert.equal(b.storageData["sunbird-mcp-key-key-1"], verifier);
   assert.equal(b.secretsData["sunbird-mcp-key-key-1"], undefined);
   assert.match(
@@ -457,7 +457,7 @@ test("a keychain error during generation is logged without the raw key and gener
   b.schema.generate_key.onPress();
   await waitFor(() => b.keysUpdates.length === 1);
   const raw = b.copied[0];
-  const verifier = sha256Hex(raw);
+  const verifier = sha512Hex(raw);
   assert.equal(b.storageData["sunbird-mcp-key-key-1"], verifier);
   const logs = allLogs(b);
   assert.doesNotMatch(logs, new RegExp(raw));
@@ -476,7 +476,7 @@ test("with phoenix.native unavailable a key can still be generated and shown onc
   assert.match(raw, /^sbmcp_[0-9a-f]{64}$/);
   assert.match(b.logs.error.join("\n"), /phoenix\.native is unavailable/);
   assert.equal(b.keysUpdates.length, 0);
-  assert.equal(b.secretsData["sunbird-mcp-key-key-1"], sha256Hex(raw));
+  assert.equal(b.secretsData["sunbird-mcp-key-key-1"], sha512Hex(raw));
   assert.match(JSON.stringify(b.pages.at(-1)), new RegExp(raw));
   b.unload?.();
 });
@@ -500,7 +500,7 @@ test("a keychain read failure during load falls back to plugin storage and migra
   await waitFor(() => b.startConfig !== null);
   await settle();
 
-  const verifier = sha256Hex(raw);
+  const verifier = sha512Hex(raw);
   assert.deepEqual(b.startConfig.keys, [{ name: "hermes", verifier }]);
   assert.match(
     b.logs.warn.join("\n"),
@@ -521,8 +521,8 @@ test("a missing phoenix.secrets object falls back to plugin storage with a warni
   b.schema.generate_key.onPress();
   await waitFor(() => b.keysUpdates.length === 1);
   const raw = b.copied[0];
-  assert.equal(b.storageData["sunbird-mcp-key-key-1"], sha256Hex(raw));
-  assert.deepEqual(b.keysUpdates.at(-1), [{ name: "key-1", verifier: sha256Hex(raw) }]);
+  assert.equal(b.storageData["sunbird-mcp-key-key-1"], sha512Hex(raw));
+  assert.deepEqual(b.keysUpdates.at(-1), [{ name: "key-1", verifier: sha512Hex(raw) }]);
   b.unload();
 });
 
@@ -536,8 +536,8 @@ test("key generation works without TextEncoder/TextDecoder, as in Sunbird's Quic
     await waitFor(() => b.keysUpdates.length === 1);
     const raw = b.copied[0];
     assert.match(raw, /^sbmcp_[0-9a-f]{64}$/);
-    assert.deepEqual(b.keysUpdates.at(-1), [{ name: "key-1", verifier: sha256Hex(raw) }]);
-    assert.equal(b.secretsData["sunbird-mcp-key-key-1"], sha256Hex(raw));
+    assert.deepEqual(b.keysUpdates.at(-1), [{ name: "key-1", verifier: sha512Hex(raw) }]);
+    assert.equal(b.secretsData["sunbird-mcp-key-key-1"], sha512Hex(raw));
     b.unload();
   } finally {
     globalThis.TextEncoder = saved.TextEncoder;
@@ -582,8 +582,8 @@ test("concurrent key generation produces distinct names, slugs and keys", async 
     ["key-1", "key-2"],
   );
   assert.equal(new Set(b.copied).size, 2);
-  assert.equal(b.secretsData["sunbird-mcp-key-key-1"], sha256Hex(b.copied[0]));
-  assert.equal(b.secretsData["sunbird-mcp-key-key-2"], sha256Hex(b.copied[1]));
+  assert.equal(b.secretsData["sunbird-mcp-key-key-1"], sha512Hex(b.copied[0]));
+  assert.equal(b.secretsData["sunbird-mcp-key-key-2"], sha512Hex(b.copied[1]));
   assert.deepEqual(
     b.keysUpdates.at(-1).map((key) => key.name),
     ["key-1", "key-2"],
@@ -612,13 +612,13 @@ test("revoking the last key pushes an empty verifier list and refreshes the page
   b.unload();
 });
 
-test("only SHA-256 verifiers cross into native calls and no raw key appears in any log", async () => {
+test("only SHA-512 verifiers cross into native calls and no raw key appears in any log", async () => {
   const b = await loaded();
   b.schema.generate_key.onPress();
   await waitFor(() => b.keysUpdates.length === 1);
   await settle();
   const raw = b.copied[0];
-  const verifier = sha256Hex(raw);
+  const verifier = sha512Hex(raw);
 
   const nativePayloads = [
     ...b.calls.map((call) => call.arg ?? ""),
@@ -632,7 +632,7 @@ test("only SHA-256 verifiers cross into native calls and no raw key appears in a
     const keys = JSON.parse(call.arg).keys;
     for (const key of keys) {
       assert.deepEqual(Object.keys(key).sort(), ["name", "verifier"]);
-      assert.match(key.verifier, /^[0-9a-f]{64}$/);
+      assert.match(key.verifier, /^[0-9a-f]{128}$/);
     }
   }
   const allLogsText = allLogs(b);
@@ -681,7 +681,7 @@ test("malformed index entries are ignored instead of being read as keys", async 
   load(b);
   await waitFor(() => b.startConfig !== null);
   await settle();
-  assert.deepEqual(b.startConfig.keys, [{ name: "ok", verifier: sha256Hex(raw) }]);
+  assert.deepEqual(b.startConfig.keys, [{ name: "ok", verifier: sha512Hex(raw) }]);
   assert.equal(b.secretCalls.some((call) => call.name.includes("escape")), false);
   b.schema.generate_key.onPress();
   await waitFor(() => b.keysUpdates.length === 1);

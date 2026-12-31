@@ -31,7 +31,7 @@ Arguments and replies are UTF-8 JSON. Every export replies exactly once.
 | `sunbird_mcp_stop` | ignored | `{ok: true}` |
 
 - `port` defaults to `8787`; the server always binds `127.0.0.1`.
-- `verifier` is a lowercase 64-digit hex SHA-256 of the UTF-8 API-key string. The bridge keeps only
+- `verifier` is a lowercase 128-digit hex SHA-512 of the UTF-8 API-key string. The bridge keeps only
   verifiers, never raw keys. `name` is 1–64 characters and defaults to `key-N`.
 - One Op is in flight at a time. The plugin polls `sunbird_mcp_next`, executes it, and reports the
   answer with `sunbird_mcp_result` before polling again. The plugin loop uses `phoenix.sleep(20)` when
@@ -66,7 +66,7 @@ Every request to `/mcp` and `/health` must carry:
 Authorization: Bearer <API key>
 ```
 
-The bridge computes SHA-256 of the token and compares it in constant time against every registered
+The bridge computes SHA-512 of the token and compares it in constant time against every registered
 verifier. A missing, empty or unknown key gets:
 
 ```
@@ -224,8 +224,8 @@ Plugin-internal storage (through Sunbird, not a file this repo writes directly):
 
 ```
 phoenix.storage["sunbird-mcp-keys-index"]   [{name, slug, createdAt}] (no key material)
-phoenix.secrets["sunbird-mcp-key-<slug>"]   SHA-256 verifier only, when the system keychain is available
-phoenix.storage["sunbird-mcp-key-<slug>"]   fallback SHA-256 verifier only when phoenix.secrets is unavailable
+phoenix.secrets["sunbird-mcp-key-<slug>"]   SHA-512 verifier only, when the system keychain is available
+phoenix.storage["sunbird-mcp-key-<slug>"]   fallback SHA-512 verifier only when phoenix.secrets is unavailable
 ```
 
 Raw API keys are never persisted. `generateKey` returns the raw key once in memory for the clipboard

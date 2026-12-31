@@ -155,7 +155,7 @@ async fn start() -> (String, Arc<AppState>) {
         0,
         vec![KeyVerifier {
             name: "test".into(),
-            verifier: auth::sha256_hex(API_KEY),
+            verifier: auth::sha512_hex(API_KEY),
         }],
     ));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

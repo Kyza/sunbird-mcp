@@ -106,7 +106,7 @@ def assert_unreachable(base, token):
 
 
 def verifier_for(token):
-    return hashlib.sha256(token.encode()).hexdigest()
+    return hashlib.sha512(token.encode()).hexdigest()
 
 
 def main():
@@ -147,7 +147,7 @@ def main():
         "sunbird_mcp_start",
         json.dumps({"keys": [{"name": "bad", "verifier": "abcd"}]}),
     )
-    assert failed.get("ok") is False and "64 hex digits" in failed["error"], failed
+    assert failed.get("ok") is False and "128 hex digits" in failed["error"], failed
 
     failed = invoke(lib, "sunbird_mcp_set_keys", json.dumps({"keys": []}))
     assert failed.get("ok") is False and "not started" in failed["error"], failed

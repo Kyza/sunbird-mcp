@@ -8,13 +8,13 @@ call runs as the signed-in user's own session.
 
 An MCP client connects to `http://127.0.0.1:8787/mcp` with `Authorization: Bearer <API key>`.
 The native bridge (a Rust cdylib loaded by the JS plugin with `phoenix.native.load(url, sha256)`)
-verifies the key against SHA-256 verifiers supplied by the plugin, turns the Tool call into an Op,
+verifies the key against SHA-512 verifiers supplied by the plugin, turns the Tool call into an Op,
 and queues it. The plugin polls `sunbird_mcp_next` through `phoenix.native.call`, executes the
 `phoenix.<path>` call (or `eval`), and posts the answer with `sunbird_mcp_result`. That chain is the
 only path to Discord; never add another.
 
 Raw API keys exist only in the plugin's memory, for the single generation that copies and shows
-one; they are never persisted. The plugin stores only each key's SHA-256 verifier (in the system
+one; they are never persisted. The plugin stores only each key's SHA-512 verifier (in the system
 keychain through `phoenix.secrets`, falling back to `phoenix.storage`). The bridge only ever
 receives `{name, verifier}`. Keys may be renamed, but a raw key can never be shown or copied again.
 There is no separate bridge process, no `X-Bridge-Secret`, and no plugin-to-bridge secret file.
@@ -35,13 +35,13 @@ A Rust workspace (`bridge`) plus a TypeScript plugin:
   `themes`, `spotify`, `fonts`, `files`, `native`, `bridge`, `log`, `phoenix`, `fetch`, `eval`),
   the method enums, argument validation, JSON Schemas, Op construction, timeouts and the reserved
   `sunbird-mcp-` prefix check.
-- `bridge/src/auth.rs`: SHA-256 verifiers, `KeyVerifier`, constant-time compare, `verify`.
+- `bridge/src/auth.rs`: SHA-512 verifiers, `KeyVerifier`, constant-time compare, `verify`.
 - `bridge/src/chain.rs`: the Op queue (`call`, `poll`, `complete`), one Op in flight, timeouts.
 - `bridge/tests/acceptance.rs`: HTTP tests of auth, `tools/list`, `tools/call` and errors with a
   fake plugin polling the chain.
 - `plugin/src/index.ts`: entry; loads keys, sets up settings and the Op loop.
 - `plugin/src/keys.ts`: named API keys, one-time raw key return, verifier-only keychain/fallback
-  storage, SHA-256 verifiers, rename/revoke.
+  storage, SHA-512 verifiers, rename/revoke.
 - `plugin/src/bridge.ts`: loads the native library, starts/restarts the server, polls Ops and
   delivers results; logs Op name/path only.
 - `plugin/src/ops.ts`: executes `call` (dot-path into `phoenix`, byte-marker decoding,
@@ -127,7 +127,7 @@ Write code for the engineer who has to change it next.
 
 - Loopback only: bind `127.0.0.1`, never a wider address.
 - Every `/mcp` and `/health` request needs `Authorization: Bearer <key>`; the
-  key is hashed with SHA-256 and compared in constant time against every
+  key is hashed with SHA-512 and compared in constant time against every
   registered verifier. Missing/unknown key is `401` with
   `WWW-Authenticate: Bearer`. No keys means fail closed.
 - The bridge must never receive or store raw API keys; only verifiers.
@@ -144,10 +144,10 @@ Write code for the engineer who has to change it next.
 
 - Generate keys with `phoenix.randomBytes` (require it; never fall back to
   `Math.random`). A raw key is copied and shown exactly once in the naming
-  dialog, then discarded; only its SHA-256 verifier is stored (in
+  dialog, then discarded; only its SHA-512 verifier is stored (in
   `phoenix.secrets` when it works, otherwise `phoenix.storage` with a
   warning). Renaming a key changes only its label.
-- Only send SHA-256 verifiers to the native bridge (`sunbird_mcp_start`,
+- Only send SHA-512 verifiers to the native bridge (`sunbird_mcp_start`,
   `sunbird_mcp_set_keys`). Never pass raw keys to native code or store them.
 - UI titles, section headings, field titles and button labels use standard
   title case. Descriptions, notices, status text and other prose use normal
@@ -187,7 +187,7 @@ implementations and their tests in the same commit.
 - `eval` runs arbitrary JS with the plugin's permissions; its description says
   exactly what it is. It is the escape hatch for callbacks/hooks/UI chrome.
 - API keys never enter a log line, an Op's log line, or the native ABI (only
-  their SHA-256 verifiers cross into native). The `Authorization` header and
+  their SHA-512 verifiers cross into native). The `Authorization` header and
   its token are never logged.
 - Unauthorized callers get `401` before `tools/list` or any Tool runs.
 - Tool arguments and results are logged in full to Sunbird's DevTools log ring

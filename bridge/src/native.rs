@@ -594,7 +594,7 @@ mod tests {
             r#"{"keys":[{"name":"bad","verifier":"abcd"}]}"#,
         );
         assert_eq!(bad["ok"], false);
-        assert!(bad["error"].as_str().unwrap().contains("64 hex digits"));
+        assert!(bad["error"].as_str().unwrap().contains("128 hex digits"));
 
         assert_eq!(
             call(sunbird_mcp_status, ""),
@@ -683,7 +683,7 @@ mod tests {
         );
 
         // Starting again on the same port replaces the running server.
-        let verifier = auth::sha256_hex("second-key");
+        let verifier = auth::sha512_hex("second-key");
         let restarted = call(
             sunbird_mcp_start,
             &format!(r#"{{"port":{port},"keys":[{{"name":"second","verifier":"{verifier}"}}]}}"#),
@@ -745,7 +745,7 @@ mod tests {
         assert_eq!(bad["ok"], false);
         assert_eq!(status()["keys"], 0);
 
-        let verifier = auth::sha256_hex("replacement");
+        let verifier = auth::sha512_hex("replacement");
         let replaced = call(
             sunbird_mcp_set_keys,
             &format!(r#"{{"keys":[{{"name":"replacement","verifier":"{verifier}"}}]}}"#),

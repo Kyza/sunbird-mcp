@@ -1,7 +1,7 @@
 // Sunbird settings rows: generate/show API keys and allow workflows: key generation, renaming and
 // revocation happen inside stacked floating panels (or openPage where floating panels are absent),
 // so closing a workflow returns to the previous modal. A raw key is shown exactly once, when it is
-// generated; only its SHA-256 verifier is stored afterwards.
+// generated; only its SHA-512 verifier is stored afterwards.
 import { bridgeStatus, restartBridge, setBridgePort } from "./bridge";
 import {
   errorText,
@@ -84,7 +84,7 @@ function namingOptions(record: GeneratedKey): ModalOptions {
         type: "notice",
         variant: "danger",
         title: "Copy This API Key Now",
-        text: `This is the only time API key "${record.name}" will be shown. The plugin stores only its SHA-256 verifier, so the key cannot be recovered later.`,
+        text: `This is the only time API key "${record.name}" will be shown. The plugin stores only its SHA-512 verifier, so the key cannot be recovered later.`,
       },
       { type: "code", title: record.name, text: record.key },
       {
@@ -305,7 +305,7 @@ export const settings = phoenix.settings.define({
     type: "button",
     title: "Generate API Key",
     description:
-      "Generate an API key, copy it to the clipboard, and open the naming dialog. The key is shown only once; only its SHA-256 verifier is stored.",
+      "Generate an API key, copy it to the clipboard, and open the naming dialog. The key is shown only once; only its SHA-512 verifier is stored.",
     onPress: () => {
       void generateAndShow();
     },
