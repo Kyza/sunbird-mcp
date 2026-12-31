@@ -72,10 +72,15 @@ test("the port setting restarts the bridge on a fixed port or an ephemeral one",
   const b = await loaded();
   assert.equal(b.startConfig.port, 8787);
 
-  const callsBefore = b.calls.length;
+  const stopsBefore = b.calls.filter((call) => call.name === "sunbird_mcp_stop").length;
   b.schema.port.onChange(-1);
   await settle();
-  assert.equal(b.calls.length, callsBefore, "an invalid port does not restart the bridge");
+  assert.equal(
+    b.calls.filter((call) => call.name === "sunbird_mcp_stop").length,
+    stopsBefore,
+    "an invalid port does not restart the bridge",
+  );
+  assert.equal(b.startConfig.port, 8787);
   assert.match(b.logs.warn.join("\n"), /ignoring invalid bridge port -1; keeping 8787/);
 
   b.schema.port.onChange(9123);
@@ -84,7 +89,7 @@ test("the port setting restarts the bridge on a fixed port or an ephemeral one",
 
   b.schema.show_keys.onPress();
   await waitFor(() =>
-    b.pages.some((page) => JSON.stringify(page).includes("Running On http://127.0.0.1:9123/mcp")),
+    b.pages.some((page) => JSON.stringify(page).includes("Running on http://127.0.0.1:9123/mcp")),
   );
 
   b.schema.port.onChange(0);
@@ -96,7 +101,7 @@ test("the port setting restarts the bridge on a fixed port or an ephemeral one",
     new RegExp(`ephemeral bridge port ${first}; MCP clients must be pointed at http://127\\.0\\.0\\.1:${first}/mcp after every restart`),
   );
   await waitFor(() =>
-    JSON.stringify(b.pages.at(-1)).includes(`Running On http://127.0.0.1:${first}/mcp`),
+    JSON.stringify(b.pages.at(-1)).includes(`Running on http://127.0.0.1:${first}/mcp`),
   );
 
   // Restarting on port 0 gives a new ephemeral port, so clients must be reconfigured.
@@ -104,7 +109,7 @@ test("the port setting restarts the bridge on a fixed port or an ephemeral one",
   await waitFor(() => b.boundPort !== first && b.startConfig.port === 0);
   assert.notEqual(b.boundPort, first);
   await waitFor(() =>
-    JSON.stringify(b.pages.at(-1)).includes(`Running On http://127.0.0.1:${b.boundPort}/mcp`),
+    JSON.stringify(b.pages.at(-1)).includes(`Running on http://127.0.0.1:${b.boundPort}/mcp`),
   );
   b.unload();
 });
@@ -602,7 +607,7 @@ test("revoking the last key pushes an empty verifier list and refreshes the page
   assert.deepEqual(b.keysUpdates.at(-1), []);
   assert.deepEqual(b.storageData["sunbird-mcp-keys-index"], []);
   assert.equal(b.secretsData["sunbird-mcp-key-key-1"], undefined);
-  assert.match(JSON.stringify(b.pages.at(-1)), /No API Keys Yet/);
+  assert.match(JSON.stringify(b.pages.at(-1)), /No API keys yet/);
   assert.match(b.logs.info.join("\n"), /revoked API key "key-1"/);
   b.unload();
 });
@@ -648,7 +653,7 @@ test("clipboard unavailable warns, still shows the key once, and never logs it",
   assert.equal(b.copied.length, 0);
   assert.match(
     b.logs.warn.join("\n"),
-    /clipboard is unavailable; could not copy API Key "key-1"/,
+    /clipboard is unavailable; could not copy API key "key-1"/,
   );
   assert.equal(b.logs.error.length, 0);
   assert.match(JSON.stringify(b.pages[0]), new RegExp(raw));

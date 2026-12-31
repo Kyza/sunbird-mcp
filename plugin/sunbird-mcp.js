@@ -1193,13 +1193,13 @@
           type: "notice",
           variant: "danger",
           title: "Copy This API Key Now",
-          text: `This Is The Only Time API Key "${record.name}" Will Be Shown. The Plugin Stores Only Its SHA-256 Verifier, So The Key Cannot Be Recovered Later.`
+          text: `This is the only time API key "${record.name}" will be shown. The plugin stores only its SHA-256 verifier, so the key cannot be recovered later.`
         },
         { type: "code", title: record.name, text: record.key },
         {
           type: "field",
           title: "API Key Name",
-          description: "Type A Name For This Key, Then Press Save Name.",
+          description: "Type a name for this key, then press Save Name.",
           value: record.name,
           onInput: (text) => {
             pendingName = text;
@@ -1218,7 +1218,7 @@
             {
               label: "Copy API Key Again",
               onPress: () => {
-                if (copyText(record.key, `API Key "${record.name}"`)) {
+                if (copyText(record.key, `API key "${record.name}"`)) {
                   phoenix.log.info(`sunbird-mcp: copied API key "${record.name}" to the clipboard`);
                 }
               }
@@ -1260,7 +1260,7 @@
       phoenix.log.info(
         `sunbird-mcp: generated API key "${record.name}"; shown once, only its verifier is stored (${keyringInUse() ? "system keychain" : "plugin storage"})`
       );
-      if (copyText(record.key, `API Key "${record.name}"`)) {
+      if (copyText(record.key, `API key "${record.name}"`)) {
         phoenix.log.info(`sunbird-mcp: copied API key "${record.name}" to the clipboard`);
       }
       refreshKeysPage();
@@ -1306,16 +1306,16 @@
       {
         type: "code",
         title: "Bridge Status",
-        text: `${status.running ? `Running On ${status.url}` : `Not Running (Port ${status.requestedPort}; Check Sunbird's Log For The Native Bridge Error)`}
-API Keys: ${keys.length} (${keyringInUse() ? "System Keychain" : "Plugin Storage"})
-API Keys Are Shown Only Once, When Generated. They Cannot Be Copied Or Recovered Here.`
+        text: `${status.running ? `Running on ${status.url}` : `Not running (port ${status.requestedPort}; check Sunbird's log for the native bridge error)`}
+API keys: ${keys.length} (${keyringInUse() ? "system keychain" : "plugin storage"})
+API keys are shown only once, when generated. They cannot be copied or recovered here.`
       }
     ];
     if (keys.length === 0) {
       sections.push({
         type: "text",
         title: "API Keys",
-        text: "No API Keys Yet. Generate One Below."
+        text: "No API keys yet. Generate one below."
       });
     }
     for (const record of keys) {
@@ -1342,7 +1342,7 @@ Verifier ${record.verifier.slice(0, 16)}\u2026`
       sections.push({
         type: "select",
         title: "Rename API Key: Which One?",
-        description: "Pick A Key, Type Its New Name Below, Then Press Rename.",
+        description: "Pick a key, type its new name below, then press Rename.",
         options: keys.map((record) => ({ label: record.name, value: record.slug })),
         value: keys[0].slug,
         onChange: (value) => {
@@ -1352,7 +1352,7 @@ Verifier ${record.verifier.slice(0, 16)}\u2026`
       sections.push({
         type: "field",
         title: "Rename API Key: New Name",
-        description: "Renaming Changes Only The Label. The Key Itself And Its Verifier Stay The Same.",
+        description: "Renaming changes only the label. The key itself and its verifier stay the same.",
         value: "",
         onInput: (text) => {
           renameTo = text;
@@ -1402,7 +1402,7 @@ Verifier ${record.verifier.slice(0, 16)}\u2026`
     generate_key: {
       type: "button",
       title: "Generate API Key",
-      description: "Generate An API Key, Copy It To The Clipboard, And Open The Naming Dialog. The Key Is Shown Only Once; Only Its SHA-256 Verifier Is Stored.",
+      description: "Generate an API key, copy it to the clipboard, and open the naming dialog. The key is shown only once; only its SHA-256 verifier is stored.",
       onPress: () => {
         void generateAndShow();
       }
@@ -1410,7 +1410,7 @@ Verifier ${record.verifier.slice(0, 16)}\u2026`
     show_keys: {
       type: "button",
       title: "Show API Keys",
-      description: "Open The API Keys Modal To Generate, Rename Or Revoke Keys And Show The Bridge Status. Keys Cannot Be Shown Or Copied Again.",
+      description: "Open the API keys modal to generate, rename or revoke keys and show the bridge status. Keys cannot be shown or copied again.",
       onPress: () => {
         void openKeysPage();
       }
@@ -1419,7 +1419,7 @@ Verifier ${record.verifier.slice(0, 16)}\u2026`
       type: "number",
       default: 8787,
       title: "Bridge Port",
-      description: "The Loopback Port For /mcp and /health, From 0 To 65535. Use 0 For An Ephemeral Port; Clients Must Then Be Pointed At The Reported URL After Every Restart.",
+      description: "The loopback port for /mcp and /health, from 0 to 65535. Use 0 for an ephemeral port; clients must then be pointed at the reported URL after every restart.",
       onChange: (value) => {
         const port = setBridgePort(Number(value));
         if (port === null) return;
@@ -1432,7 +1432,7 @@ Verifier ${record.verifier.slice(0, 16)}\u2026`
     restart_bridge: {
       type: "button",
       title: "Restart Bridge",
-      description: "Restart The Loopback MCP Server On The Configured Port.",
+      description: "Restart the loopback MCP server on the configured port.",
       onPress: () => {
         void restartBridge().then(() => refreshKeysPage());
       }

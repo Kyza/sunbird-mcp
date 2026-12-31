@@ -149,8 +149,9 @@ Write code for the engineer who has to change it next.
   warning). Renaming a key changes only its label.
 - Only send SHA-256 verifiers to the native bridge (`sunbird_mcp_start`,
   `sunbird_mcp_set_keys`). Never pass raw keys to native code or store them.
-- UI labels, titles, descriptions and buttons use real title case (every word
-  capitalized) with complete punctuation.
+- UI titles, section headings, field titles and button labels use standard
+  title case. Descriptions, notices, status text and other prose use normal
+  sentence case with complete punctuation — never Title Case whole sentences.
 - Workflow panels stack (`showFloatingPanel` on desktop; `openPage` fallback):
   closing the naming panel returns to the API Keys panel, and closing that
   returns to Settings. Do not put workflow text fields or rename controls in
