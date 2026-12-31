@@ -29,6 +29,20 @@ Requirements: Sunbird **v0.8.9+** and Discord running.
 
 The bridge listens on `127.0.0.1:8787` by default. Every MCP call is logged in Sunbird's DevTools log.
 
+### AI Agent Install
+
+```text
+AI agent install:
+1. Ask the user to install the plugin in Discord: User Settings → Sunbird → custom plugins →
+   paste https://github.com/Kyza/sunbird-mcp/blob/latest-plugin/sunbird-mcp.js →
+   accept the native-code prompt.
+2. Ask the user to open Sunbird settings → sunbird-mcp → Generate API Key → name the key →
+   Save Key. The key is copied to their clipboard and shown once.
+3. Configure your MCP client with url http://127.0.0.1:8787/mcp and header
+   Authorization: Bearer <API key>.
+4. Check GET /health with that Bearer key returns {"ok":true,...} before using tools.
+```
+
 ## How It Works
 
 ```mermaid
