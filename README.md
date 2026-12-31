@@ -55,6 +55,7 @@ sequenceDiagram
 Generate a key in **Sunbird → Settings → sunbird-mcp → Generate API Key**.
 
 - The key is copied to your clipboard and shown **once** in a naming dialog.
+- Nothing is saved until you press **Save Name**; **Cancel** discards the key.
 - Only its SHA-512 verifier is stored — in the system keychain when available, otherwise plugin storage.
 - It can never be shown or copied again.
 - Keys can be renamed and revoked from **Show API Keys**.

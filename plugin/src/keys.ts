@@ -339,24 +339,42 @@ function serialize<T>(work: () => Promise<T>): Promise<T> {
 }
 
 /**
- * Generates a new named key. The raw key is returned once and is never written anywhere:
- * storage receives only its verifier.
+ * Prepares a new key in memory only. Nothing is persisted and the bridge is not notified until
+ * `saveKey` is called. The raw key is never written anywhere.
  */
-export function generateKey(): Promise<GeneratedKey> {
+export async function prepareKey(): Promise<GeneratedKey> {
+  await loadKeys();
+  const name = uniqueName();
+  const slug = uniqueSlug(name);
+  const key = `${KEY_MARK}${randomHex(KEY_RANDOM_BYTES)}`;
+  const verifier = verifierFor(key);
+  const createdAt = new Date().toISOString();
+  return { name, slug, createdAt, verifier, key };
+}
+
+/**
+ * Persists a prepared key under the chosen name, or throws without changing stored state.
+ * Storage receives only its verifier.
+ */
+export function saveKey(record: GeneratedKey, requestedName: string): Promise<StoredKey> {
   return serialize(async () => {
     await loadKeys();
-    const name = uniqueName();
-    const slug = uniqueSlug(name);
-    const key = `${KEY_MARK}${randomHex(KEY_RANDOM_BYTES)}`;
-    const verifier = verifierFor(key);
-    const createdAt = new Date().toISOString();
+    const name = cleanName(requestedName);
+    if (!name) throw new Error("the new API key name is empty");
+    if (records.some((existing) => existing.name.toLowerCase() === name.toLowerCase())) {
+      throw new Error(`an API key named "${name}" already exists`);
+    }
+    const slug = records.some((existing) => existing.slug === record.slug)
+      ? uniqueSlug(name)
+      : record.slug;
+    const verifier = verifierFor(record.key);
     await writeStoredValue(slug, verifier);
-    const record: StoredKey = { name, slug, createdAt, verifier };
-    records.push(record);
+    const stored: StoredKey = { name, slug, createdAt: record.createdAt, verifier };
+    records.push(stored);
     try {
       writeIndex();
     } catch (err) {
-      const index = records.indexOf(record);
+      const index = records.indexOf(stored);
       if (index >= 0) records.splice(index, 1);
       try {
         await removeStoredValue(slug);
@@ -366,7 +384,7 @@ export function generateKey(): Promise<GeneratedKey> {
       throw err;
     }
     notifyChanged();
-    return { ...record, key };
+    return stored;
   });
 }
 

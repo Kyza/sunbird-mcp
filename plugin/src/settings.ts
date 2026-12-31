@@ -1,64 +1,47 @@
 // Sunbird settings rows: generate/show API keys and allow workflows: key generation, renaming and
-// revocation happen inside stacked floating panels (or openPage where floating panels are absent),
-// so closing a workflow returns to the previous modal. A raw key is shown exactly once, when it is
-// generated; only its SHA-512 verifier is stored afterwards.
+// revocation happen inside plugin pages so they stay visible above Sunbird's settings view. A raw
+// key is shown exactly once, when it is generated; only its SHA-512 verifier is stored afterwards.
 import { bridgeStatus, restartBridge, setBridgePort } from "./bridge";
 import {
   errorText,
-  generateKey,
   keyringInUse,
   listKeys,
   loadKeys,
+  prepareKey,
   redactSecrets,
   renameKey,
   revokeKey,
+  saveKey,
   type GeneratedKey,
 } from "./keys";
 
 type ModalOptions = { title: string; sections: Phoenix.PageSection[] };
-type ModalHandle = Phoenix.FloatingPanelHandle | Phoenix.PageHandle;
+type ModalHandle = Phoenix.PageHandle;
 
 let keysPanel: ModalHandle | null = null;
 let namingPanel: ModalHandle | null = null;
+let returnToKeys = false;
 let renameTarget: string | null = null;
 let renameTo = "";
-let panelOffset = 0;
 
-function isMobile(): boolean {
-  return phoenix.platform === "android" || phoenix.platform === "ios";
+function closeHandle(handle: ModalHandle | null): void {
+  if (handle === null) return;
+  try {
+    handle.close();
+  } catch {
+    // the page may already be closed by the user
+  }
+}
+
+function closeModals(): void {
+  closeHandle(keysPanel);
+  closeHandle(namingPanel);
+  keysPanel = null;
+  namingPanel = null;
 }
 
 function openModal(options: ModalOptions): ModalHandle {
-  if (typeof phoenix.ui.showFloatingPanel === "function" && !isMobile()) {
-    const offset = (panelOffset++ % 6) * 22;
-    return phoenix.ui.showFloatingPanel({
-      title: options.title,
-      sections: options.sections,
-      x: 24 + offset,
-      y: 80 + offset,
-      width: 520,
-      dismissOnOutsidePress: false,
-    });
-  }
   return phoenix.ui.openPage({ title: options.title, sections: options.sections });
-}
-
-function updateModal(handle: ModalHandle | null, options: ModalOptions): ModalHandle {
-  if (handle) {
-    const updatable = handle as { update?: (next: ModalOptions) => boolean };
-    if (typeof updatable.update === "function" && updatable.update(options)) {
-      return handle;
-    }
-    handle.close();
-  }
-  return openModal(options);
-}
-
-function updateExistingModal(handle: ModalHandle | null, options: ModalOptions): ModalHandle | null {
-  if (handle === null) return null;
-  const updatable = handle as { update?: (next: ModalOptions) => boolean };
-  if (typeof updatable.update !== "function") return handle;
-  return updatable.update(options) ? handle : null;
 }
 
 function copyText(text: string, what: string): boolean {
@@ -75,37 +58,48 @@ function copyText(text: string, what: string): boolean {
   return false;
 }
 
-function namingOptions(record: GeneratedKey): ModalOptions {
+function namingOptions(record: GeneratedKey, saved: boolean): ModalOptions {
   let pendingName = record.name;
+  const notice = saved
+    ? `This is the only time API key "${record.name}" will be shown. The plugin stores only its SHA-512 verifier, so the key cannot be recovered later.`
+    : `This key has not been saved yet. Press Save Name to store its SHA-512 verifier, or Cancel to discard it.`;
   return {
     title: `API Key "${record.name}" (Shown Once)`,
     sections: [
       {
         type: "notice",
         variant: "danger",
-        title: "Copy This API Key Now",
-        text: `This is the only time API key "${record.name}" will be shown. The plugin stores only its SHA-512 verifier, so the key cannot be recovered later.`,
+        title: saved ? "Copy This API Key Now" : "Save Or Discard This API Key",
+        text: notice,
       },
       { type: "code", title: record.name, text: record.key },
-      {
-        type: "field",
-        title: "API Key Name",
-        description: "Type a name for this key, then press Save Name.",
-        value: record.name,
-        onInput: (text: string) => {
-          pendingName = text;
-        },
-      },
+      ...(saved
+        ? []
+        : [
+            {
+              type: "field",
+              title: "API Key Name",
+              description: "Type a name for this key, then press Save Name.",
+              value: record.name,
+              onInput: (text: string) => {
+                pendingName = text;
+              },
+            } as Phoenix.PageSection,
+          ]),
       {
         type: "buttons",
         buttons: [
-          {
-            label: "Save Name",
-            primary: true,
-            onPress: () => {
-              void saveGeneratedName(record, pendingName);
-            },
-          },
+          ...(saved
+            ? []
+            : [
+                {
+                  label: "Save Name",
+                  primary: true,
+                  onPress: () => {
+                    void saveGeneratedName(record, pendingName);
+                  },
+                },
+              ]),
           {
             label: "Copy API Key Again",
             onPress: () => {
@@ -115,14 +109,14 @@ function namingOptions(record: GeneratedKey): ModalOptions {
             },
           },
           {
-            label: "Done",
+            label: saved ? "Done" : "Cancel",
             onPress: () => {
-              try {
-                namingPanel?.close();
-              } catch {
-                // the panel may already be closed by the user
-              }
+              closeHandle(namingPanel);
               namingPanel = null;
+              if (returnToKeys) {
+                returnToKeys = false;
+                keysPanel = openModal(keysOptions());
+              }
             },
           },
         ],
@@ -131,35 +125,38 @@ function namingOptions(record: GeneratedKey): ModalOptions {
   };
 }
 
-function openOneTimeKeyPage(record: GeneratedKey): void {
-  namingPanel = updateModal(namingPanel, namingOptions(record));
+function openOneTimeKeyPage(
+  record: GeneratedKey,
+  reopenKeys = keysPanel !== null,
+  saved = false,
+): void {
+  returnToKeys = reopenKeys;
+  closeModals();
+  namingPanel = openModal(namingOptions(record, saved));
 }
 
 async function saveGeneratedName(record: GeneratedKey, requested: string): Promise<void> {
   try {
-    const renamed = await renameKey(record.slug, requested);
-    phoenix.log.info(`sunbird-mcp: named API key "${renamed.name}"`);
-    refreshKeysPage();
-    openOneTimeKeyPage({ ...record, name: renamed.name });
+    const reopenKeys = returnToKeys;
+    const saved = await saveKey(record, requested);
+    phoenix.log.info(
+      `sunbird-mcp: saved API key "${saved.name}"; shown once, only its verifier is stored (${keyringInUse() ? "system keychain" : "plugin storage"})`,
+    );
+    openOneTimeKeyPage({ ...record, ...saved }, reopenKeys, true);
   } catch (err) {
     phoenix.log.warn(
-      `sunbird-mcp: could not save the API key name: ${redactSecrets(errorText(err))}`,
+      `sunbird-mcp: could not save the API key: ${redactSecrets(errorText(err))}`,
     );
   }
 }
 
 async function generateAndShow(): Promise<void> {
   try {
-    await loadKeys();
-    const record = await generateKey();
-    phoenix.log.info(
-      `sunbird-mcp: generated API key "${record.name}"; shown once, only its verifier is stored (${keyringInUse() ? "system keychain" : "plugin storage"})`,
-    );
+    const record = await prepareKey();
     if (copyText(record.key, `API key "${record.name}"`)) {
       phoenix.log.info(`sunbird-mcp: copied API key "${record.name}" to the clipboard`);
     }
-    refreshKeysPage();
-    openOneTimeKeyPage(record);
+    openOneTimeKeyPage(record, keysPanel !== null, false);
   } catch (err) {
     phoenix.log.error(
       `sunbird-mcp: could not generate an API key: ${redactSecrets(errorText(err))}`,
@@ -286,13 +283,15 @@ function keysOptions(): ModalOptions {
 
 function refreshKeysPage(): void {
   if (keysPanel === null) return;
-  keysPanel = updateExistingModal(keysPanel, keysOptions());
+  closeHandle(keysPanel);
+  keysPanel = openModal(keysOptions());
 }
 
 export async function openKeysPage(): Promise<void> {
   try {
     await loadKeys();
-    keysPanel = updateModal(keysPanel, keysOptions());
+    closeModals();
+    keysPanel = openModal(keysOptions());
   } catch (err) {
     phoenix.log.error(
       `sunbird-mcp: could not open the API key page: ${redactSecrets(errorText(err))}`,
@@ -305,7 +304,7 @@ export const settings = phoenix.settings.define({
     type: "button",
     title: "Generate API Key",
     description:
-      "Generate an API key, copy it to the clipboard, and open the naming dialog. The key is shown only once; only its SHA-512 verifier is stored.",
+      "Generate an API key, copy it to the clipboard, and open the naming dialog. Nothing is stored until Save Name; Cancel discards it. The key is shown only once; only its SHA-512 verifier is stored.",
     onPress: () => {
       void generateAndShow();
     },

@@ -48,8 +48,9 @@ A Rust workspace (`bridge`) plus a TypeScript plugin:
   FetchResponse handling, value encoding) and `eval`.
 - `plugin/src/bytes.ts`: base64/hex/UTF-8 helpers, `decodeByteMarkers`, `encodeValue`, `jsonSafe`.
 - `plugin/src/settings.ts`: settings rows (Generate API Key, Show API Keys, Bridge Port,
-  Restart Bridge), the stacked floating-panel workflows (the one-time naming panel and the API
-  Keys panel with rename/revoke controls), and `openPage` fallback on mobile.
+  Restart Bridge), the plugin-page workflows (the one-time naming page and the API Keys page
+  with rename/revoke controls) opened with `openPage` so they stay visible above Sunbird's
+  settings view.
 - `plugin/src/phoenix.d.ts`: references `reference/phoenix.d.ts` (Sunbird v0.8.9 types).
 - `plugin/test/fake.mjs` and `plugin/test/plugin.test.mjs`: the bundle run as
   `Function("phoenix", source)` against a fake `phoenix` (including a fake native bridge).
@@ -152,10 +153,10 @@ Write code for the engineer who has to change it next.
 - UI titles, section headings, field titles and button labels use standard
   title case. Descriptions, notices, status text and other prose use normal
   sentence case with complete punctuation — never Title Case whole sentences.
-- Workflow panels stack (`showFloatingPanel` on desktop; `openPage` fallback):
-  closing the naming panel returns to the API Keys panel, and closing that
-  returns to Settings. Do not put workflow text fields or rename controls in
-  the main settings rows.
+- Workflow pages use `openPage` (not `showFloatingPanel`, which can render
+  behind Sunbird's settings view): closing the naming page returns to the API
+  Keys page, and closing that returns to Settings. Do not put workflow text
+  fields or rename controls in the main settings rows.
 - The Op loop is the only way in: poll `sunbird_mcp_next`, execute, post
   `sunbird_mcp_result`. Use `phoenix.sleep(20)` between empty polls; there are
   no JS timers.

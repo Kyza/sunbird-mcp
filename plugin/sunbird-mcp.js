@@ -829,21 +829,32 @@
     );
     return run2;
   }
-  function generateKey() {
+  async function prepareKey() {
+    await loadKeys();
+    const name = uniqueName();
+    const slug = uniqueSlug(name);
+    const key = `${KEY_MARK}${randomHex(KEY_RANDOM_BYTES)}`;
+    const verifier = verifierFor(key);
+    const createdAt = (/* @__PURE__ */ new Date()).toISOString();
+    return { name, slug, createdAt, verifier, key };
+  }
+  function saveKey(record, requestedName) {
     return serialize(async () => {
       await loadKeys();
-      const name = uniqueName();
-      const slug = uniqueSlug(name);
-      const key = `${KEY_MARK}${randomHex(KEY_RANDOM_BYTES)}`;
-      const verifier = verifierFor(key);
-      const createdAt = (/* @__PURE__ */ new Date()).toISOString();
+      const name = cleanName(requestedName);
+      if (!name) throw new Error("the new API key name is empty");
+      if (records.some((existing) => existing.name.toLowerCase() === name.toLowerCase())) {
+        throw new Error(`an API key named "${name}" already exists`);
+      }
+      const slug = records.some((existing) => existing.slug === record.slug) ? uniqueSlug(name) : record.slug;
+      const verifier = verifierFor(record.key);
       await writeStoredValue(slug, verifier);
-      const record = { name, slug, createdAt, verifier };
-      records.push(record);
+      const stored = { name, slug, createdAt: record.createdAt, verifier };
+      records.push(stored);
       try {
         writeIndex();
       } catch (err) {
-        const index = records.indexOf(record);
+        const index = records.indexOf(stored);
         if (index >= 0) records.splice(index, 1);
         try {
           await removeStoredValue(slug);
@@ -852,7 +863,7 @@
         throw err;
       }
       notifyChanged();
-      return { ...record, key };
+      return stored;
     });
   }
   function renameKey(target2, requestedName) {
@@ -1184,41 +1195,24 @@
   // src/settings.ts
   var keysPanel = null;
   var namingPanel = null;
+  var returnToKeys = false;
   var renameTarget = null;
   var renameTo = "";
-  var panelOffset = 0;
-  function isMobile() {
-    return phoenix.platform === "android" || phoenix.platform === "ios";
+  function closeHandle(handle) {
+    if (handle === null) return;
+    try {
+      handle.close();
+    } catch {
+    }
+  }
+  function closeModals() {
+    closeHandle(keysPanel);
+    closeHandle(namingPanel);
+    keysPanel = null;
+    namingPanel = null;
   }
   function openModal(options) {
-    if (typeof phoenix.ui.showFloatingPanel === "function" && !isMobile()) {
-      const offset = panelOffset++ % 6 * 22;
-      return phoenix.ui.showFloatingPanel({
-        title: options.title,
-        sections: options.sections,
-        x: 24 + offset,
-        y: 80 + offset,
-        width: 520,
-        dismissOnOutsidePress: false
-      });
-    }
     return phoenix.ui.openPage({ title: options.title, sections: options.sections });
-  }
-  function updateModal(handle, options) {
-    if (handle) {
-      const updatable = handle;
-      if (typeof updatable.update === "function" && updatable.update(options)) {
-        return handle;
-      }
-      handle.close();
-    }
-    return openModal(options);
-  }
-  function updateExistingModal(handle, options) {
-    if (handle === null) return null;
-    const updatable = handle;
-    if (typeof updatable.update !== "function") return handle;
-    return updatable.update(options) ? handle : null;
   }
   function copyText(text, what) {
     try {
@@ -1233,37 +1227,42 @@
     }
     return false;
   }
-  function namingOptions(record) {
+  function namingOptions(record, saved) {
     let pendingName = record.name;
+    const notice = saved ? `This is the only time API key "${record.name}" will be shown. The plugin stores only its SHA-512 verifier, so the key cannot be recovered later.` : `This key has not been saved yet. Press Save Name to store its SHA-512 verifier, or Cancel to discard it.`;
     return {
       title: `API Key "${record.name}" (Shown Once)`,
       sections: [
         {
           type: "notice",
           variant: "danger",
-          title: "Copy This API Key Now",
-          text: `This is the only time API key "${record.name}" will be shown. The plugin stores only its SHA-512 verifier, so the key cannot be recovered later.`
+          title: saved ? "Copy This API Key Now" : "Save Or Discard This API Key",
+          text: notice
         },
         { type: "code", title: record.name, text: record.key },
-        {
-          type: "field",
-          title: "API Key Name",
-          description: "Type a name for this key, then press Save Name.",
-          value: record.name,
-          onInput: (text) => {
-            pendingName = text;
+        ...saved ? [] : [
+          {
+            type: "field",
+            title: "API Key Name",
+            description: "Type a name for this key, then press Save Name.",
+            value: record.name,
+            onInput: (text) => {
+              pendingName = text;
+            }
           }
-        },
+        ],
         {
           type: "buttons",
           buttons: [
-            {
-              label: "Save Name",
-              primary: true,
-              onPress: () => {
-                void saveGeneratedName(record, pendingName);
+            ...saved ? [] : [
+              {
+                label: "Save Name",
+                primary: true,
+                onPress: () => {
+                  void saveGeneratedName(record, pendingName);
+                }
               }
-            },
+            ],
             {
               label: "Copy API Key Again",
               onPress: () => {
@@ -1273,13 +1272,14 @@
               }
             },
             {
-              label: "Done",
+              label: saved ? "Done" : "Cancel",
               onPress: () => {
-                try {
-                  namingPanel?.close();
-                } catch {
-                }
+                closeHandle(namingPanel);
                 namingPanel = null;
+                if (returnToKeys) {
+                  returnToKeys = false;
+                  keysPanel = openModal(keysOptions());
+                }
               }
             }
           ]
@@ -1287,33 +1287,32 @@
       ]
     };
   }
-  function openOneTimeKeyPage(record) {
-    namingPanel = updateModal(namingPanel, namingOptions(record));
+  function openOneTimeKeyPage(record, reopenKeys = keysPanel !== null, saved = false) {
+    returnToKeys = reopenKeys;
+    closeModals();
+    namingPanel = openModal(namingOptions(record, saved));
   }
   async function saveGeneratedName(record, requested) {
     try {
-      const renamed = await renameKey(record.slug, requested);
-      phoenix.log.info(`sunbird-mcp: named API key "${renamed.name}"`);
-      refreshKeysPage();
-      openOneTimeKeyPage({ ...record, name: renamed.name });
+      const reopenKeys = returnToKeys;
+      const saved = await saveKey(record, requested);
+      phoenix.log.info(
+        `sunbird-mcp: saved API key "${saved.name}"; shown once, only its verifier is stored (${keyringInUse() ? "system keychain" : "plugin storage"})`
+      );
+      openOneTimeKeyPage({ ...record, ...saved }, reopenKeys, true);
     } catch (err) {
       phoenix.log.warn(
-        `sunbird-mcp: could not save the API key name: ${redactSecrets(errorText(err))}`
+        `sunbird-mcp: could not save the API key: ${redactSecrets(errorText(err))}`
       );
     }
   }
   async function generateAndShow() {
     try {
-      await loadKeys();
-      const record = await generateKey();
-      phoenix.log.info(
-        `sunbird-mcp: generated API key "${record.name}"; shown once, only its verifier is stored (${keyringInUse() ? "system keychain" : "plugin storage"})`
-      );
+      const record = await prepareKey();
       if (copyText(record.key, `API key "${record.name}"`)) {
         phoenix.log.info(`sunbird-mcp: copied API key "${record.name}" to the clipboard`);
       }
-      refreshKeysPage();
-      openOneTimeKeyPage(record);
+      openOneTimeKeyPage(record, keysPanel !== null, false);
     } catch (err) {
       phoenix.log.error(
         `sunbird-mcp: could not generate an API key: ${redactSecrets(errorText(err))}`
@@ -1435,12 +1434,14 @@ Verifier ${record.verifier.slice(0, 16)}\u2026`
   }
   function refreshKeysPage() {
     if (keysPanel === null) return;
-    keysPanel = updateExistingModal(keysPanel, keysOptions());
+    closeHandle(keysPanel);
+    keysPanel = openModal(keysOptions());
   }
   async function openKeysPage() {
     try {
       await loadKeys();
-      keysPanel = updateModal(keysPanel, keysOptions());
+      closeModals();
+      keysPanel = openModal(keysOptions());
     } catch (err) {
       phoenix.log.error(
         `sunbird-mcp: could not open the API key page: ${redactSecrets(errorText(err))}`
@@ -1451,7 +1452,7 @@ Verifier ${record.verifier.slice(0, 16)}\u2026`
     generate_key: {
       type: "button",
       title: "Generate API Key",
-      description: "Generate an API key, copy it to the clipboard, and open the naming dialog. The key is shown only once; only its SHA-512 verifier is stored.",
+      description: "Generate an API key, copy it to the clipboard, and open the naming dialog. Nothing is stored until Save Name; Cancel discards it. The key is shown only once; only its SHA-512 verifier is stored.",
       onPress: () => {
         void generateAndShow();
       }
